@@ -1,0 +1,121 @@
+// Карта Шухарта в SVG: точки, средняя линия, контрольные границы.
+import { SIGNAL_TEXT } from '../core/spc.js';
+
+const NS = 'http://www.w3.org/2000/svg';
+const MAX_POINTS = 50;
+const tooltip = document.getElementById('tooltip');
+
+function el(parent, tag, attrs = {}, text) {
+  const node = document.createElementNS(NS, tag);
+  for (const k in attrs) node.setAttribute(k, attrs[k]);
+  if (text !== undefined) node.textContent = text;
+  parent.appendChild(node);
+  return node;
+}
+
+export const fmt = (v) => (v === null || v === undefined ? '' : v.toFixed(3));
+
+// points: [{n, t, v}], stat: результат controlChart, spec: {lsl, usl}
+export function drawChart(host, points, stat, spec = {}) {
+  host.innerHTML = '';
+  const w = host.clientWidth;
+  const h = host.clientHeight;
+  if (!points.length || w < 50 || h < 50) return;
+
+  const first = Math.max(0, points.length - MAX_POINTS);
+  const shown = points.slice(first);
+  const signals = stat.signals.slice(first);
+  const m = { l: 62, r: 118, t: 14, b: 30 };
+
+  const lines = [];
+  if (stat.ucl !== null) {
+    lines.push({ v: stat.ucl, cls: 'limit', name: 'ВКГ' });
+    lines.push({ v: stat.lcl, cls: 'limit', name: 'НКГ' });
+  }
+  lines.push({ v: stat.mean, cls: 'center', name: 'Среднее' });
+  if (spec.usl !== undefined) lines.push({ v: spec.usl, cls: 'spec', name: 'Допуск' });
+  if (spec.lsl !== undefined) lines.push({ v: spec.lsl, cls: 'spec', name: 'Допуск' });
+
+  const all = [...shown.map((p) => p.v), ...lines.map((l) => l.v)];
+  let lo = Math.min(...all);
+  let hi = Math.max(...all);
+  const pad = (hi - lo) * 0.12 || Math.abs(hi) * 0.001 || 0.01;
+  lo -= pad;
+  hi += pad;
+
+  const nMin = shown[0].n;
+  const nMax = Math.max(shown[shown.length - 1].n, nMin + 9);
+  const x = (n) => m.l + ((n - nMin) / (nMax - nMin)) * (w - m.l - m.r - 12) + 6;
+  const y = (v) => m.t + ((hi - v) / (hi - lo)) * (h - m.t - m.b);
+
+  const svg = el(host, 'svg', { viewBox: `0 0 ${w} ${h}` });
+
+  const step = niceStep((hi - lo) / 5);
+  for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) {
+    el(svg, 'line', { class: 'grid', x1: m.l, x2: w - m.r, y1: y(v), y2: y(v) });
+    el(svg, 'text', { x: m.l - 8, y: y(v) + 4, 'text-anchor': 'end' }, fmt(v));
+  }
+  el(svg, 'line', { class: 'axis', x1: m.l, x2: w - m.r, y1: h - m.b, y2: h - m.b });
+  const nStep = Math.max(1, Math.ceil((nMax - nMin + 1) / 12));
+  for (let n = nMin; n <= nMax; n += nStep) {
+    el(svg, 'text', { x: x(n), y: h - m.b + 18, 'text-anchor': 'middle' }, n);
+  }
+  el(svg, 'text', { x: w - m.r + 8, y: h - m.b + 18 }, 'номер детали');
+
+  // Подписи линий справа, раздвигаем если слипаются
+  lines.sort((a, b) => b.v - a.v);
+  let lastY = -100;
+  for (const l of lines) {
+    el(svg, 'line', { class: l.cls, x1: m.l, x2: w - m.r, y1: y(l.v), y2: y(l.v) });
+    const ty = Math.max(y(l.v) + 4, lastY + 14);
+    el(svg, 'text', { class: 'tag', x: w - m.r + 8, y: ty }, `${l.name} ${fmt(l.v)}`);
+    lastY = ty;
+  }
+
+  const cross = el(svg, 'line', { class: 'cross', y1: m.t, y2: h - m.b, visibility: 'hidden' });
+  el(svg, 'polyline', { class: 'data', points: shown.map((p) => `${x(p.n)},${y(p.v)}`).join(' ') });
+  shown.forEach((p, i) => {
+    const cx = x(p.n);
+    const cy = y(p.v);
+    // Сигнальные точки рисуем ромбом, не только цветом
+    if (signals[i]) {
+      el(svg, 'rect', {
+        class: 'dot bad', x: cx - 5, y: cy - 5, width: 10, height: 10,
+        transform: `rotate(45 ${cx} ${cy})`,
+      });
+    } else {
+      el(svg, 'circle', { class: 'dot', cx, cy, r: i === shown.length - 1 ? 6 : 4 });
+    }
+  });
+
+  svg.addEventListener('mousemove', (e) => {
+    const box = svg.getBoundingClientRect();
+    const px = e.clientX - box.left;
+    let best = 0;
+    shown.forEach((p, i) => {
+      if (Math.abs(x(p.n) - px) < Math.abs(x(shown[best].n) - px)) best = i;
+    });
+    const p = shown[best];
+    cross.setAttribute('x1', x(p.n));
+    cross.setAttribute('x2', x(p.n));
+    cross.setAttribute('visibility', 'visible');
+    const time = new Date(p.t).toLocaleString('ru-RU');
+    const sig = signals[best] ? `<br>${SIGNAL_TEXT[signals[best]]}` : '';
+    tooltip.innerHTML = `Деталь ${p.n}<br><b>${fmt(p.v)}</b><br>${time}${sig}`;
+    tooltip.hidden = false;
+    const tw = tooltip.offsetWidth;
+    const left = e.clientX + 14 + tw > window.innerWidth ? e.clientX - tw - 14 : e.clientX + 14;
+    tooltip.style.left = `${left}px`;
+    tooltip.style.top = `${e.clientY + 14}px`;
+  });
+  svg.addEventListener('mouseleave', () => {
+    cross.setAttribute('visibility', 'hidden');
+    tooltip.hidden = true;
+  });
+}
+
+function niceStep(raw) {
+  const p = Math.pow(10, Math.floor(Math.log10(raw)));
+  const f = raw / p;
+  return (f > 5 ? 10 : f > 2 ? 5 : f > 1 ? 2 : 1) * p;
+}

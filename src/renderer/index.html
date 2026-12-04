@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <title>Контроль качества деталей</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <div class="head-main">
+      <span class="label">Программа</span>
+      <span id="program" class="strong">нет</span>
+      <span class="label">Партия</span>
+      <span id="batch" class="strong">нет</span>
+      <span class="label">Деталей</span>
+      <span id="count" class="strong">0</span>
+    </div>
+    <div class="head-actions">
+      <button id="btn-batch">Новая партия</button>
+      <button id="btn-prog">Папка программ</button>
+      <button id="btn-result">Папка результатов</button>
+    </div>
+  </header>
+
+  <main>
+    <section id="chart-panel" class="panel">
+      <div class="panel-head">
+        <h2 id="chart-title">Карта Шухарта</h2>
+        <div id="chart-stats" class="stats"></div>
+      </div>
+      <div id="chart" class="panel-body"></div>
+    </section>
+
+    <section id="model-panel" class="panel">
+      <div class="panel-head">
+        <h2>Модель детали</h2>
+        <div id="model-stats" class="stats"></div>
+        <div class="head-actions">
+          <button id="btn-section" class="on">Разрез</button>
+          <button id="btn-view">Сбросить вид</button>
+        </div>
+      </div>
+      <div id="model" class="panel-body"></div>
+    </section>
+
+    <section id="table-panel" class="panel">
+      <div class="panel-head">
+        <h2>Сравнение деталей</h2>
+        <div id="table-stats" class="stats"></div>
+      </div>
+      <div id="table" class="panel-body"></div>
+    </section>
+  </main>
+
+  <div id="tooltip" hidden></div>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
