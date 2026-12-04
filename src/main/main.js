@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, dialog, ipcMain, protocol } from 'electron';
+import { app, BrowserWindow, Menu, dialog, ipcMain, protocol, shell } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Store } from './store.js';
@@ -36,6 +36,32 @@ function state() {
 
 function send() {
   if (win && !win.isDestroyed()) win.webContents.send('state', state());
+}
+
+// Отчет: страница печатается в PDF в скрытом окне
+async function saveReport(html, name) {
+  const res = await dialog.showSaveDialog(win, {
+    defaultPath: path.join(baseDir, name),
+    filters: [{ name: 'PDF', extensions: ['pdf'] }],
+  });
+  if (res.canceled || !res.filePath) return null;
+  const page = path.join(app.getPath('temp'), `mz-report-${Date.now()}.html`);
+  const hidden = new BrowserWindow({ show: false });
+  try {
+    await fs.promises.writeFile(page, html);
+    await hidden.loadFile(page);
+    const pdf = await hidden.webContents.printToPDF({
+      pageSize: 'A4',
+      landscape: true,
+      printBackground: true,
+    });
+    await fs.promises.writeFile(res.filePath, pdf);
+  } finally {
+    hidden.destroy();
+    fs.promises.unlink(page).catch(() => {});
+  }
+  shell.openPath(res.filePath);
+  return res.filePath;
 }
 
 function createWindow() {
@@ -79,6 +105,7 @@ if (!app.requestSingleInstanceLock()) {
       store.startBatch(b ? b.program : null);
       send();
     });
+    ipcMain.handle('save-report', (_e, html, name) => saveReport(html, name));
     ipcMain.handle('pick-folder', async (_e, kind) => {
       const key = kind === 'prog' ? 'progDir' : 'resultDir';
       const res = await dialog.showOpenDialog(win, {

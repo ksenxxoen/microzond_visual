@@ -139,18 +139,18 @@ tbody tr.selected { background: var(--surface-2); box-shadow: inset 3px 0 0 var(
 .status.warn i { background: var(--warning); border-radius: 2px; }
 .status.bad i { background: var(--critical); border-radius: 0; transform: rotate(45deg); }
 
-#chart svg { display: block; width: 100%; height: 100%; }
-#chart text { fill: var(--text-2); font-size: 12px; }
-#chart .grid { stroke: var(--surface-2); }
-#chart .axis { stroke: var(--line); }
-#chart .center { stroke: var(--text-2); }
-#chart .limit { stroke: var(--critical); stroke-dasharray: 6 4; }
-#chart .spec { stroke: var(--warning); stroke-dasharray: 2 4; }
-#chart .data { fill: none; stroke: var(--series); stroke-width: 2; stroke-linejoin: round; }
-#chart .dot { fill: var(--series); stroke: var(--surface); stroke-width: 2; }
-#chart .dot.bad { fill: var(--critical); }
-#chart .cross { stroke: var(--text-2); stroke-dasharray: 3 3; }
-#chart text.tag { fill: var(--text); }
+.chart svg { display: block; width: 100%; height: 100%; }
+.chart text { fill: var(--text-2); font-size: 12px; }
+.chart .grid { stroke: var(--surface-2); }
+.chart .axis { stroke: var(--line); }
+.chart .center { stroke: var(--text-2); }
+.chart .limit { stroke: var(--critical); stroke-dasharray: 6 4; }
+.chart .spec { stroke: var(--warning); stroke-dasharray: 2 4; }
+.chart .data { fill: none; stroke: var(--series); stroke-width: 2; stroke-linejoin: round; }
+.chart .dot { fill: var(--series); stroke: var(--surface); stroke-width: 2; }
+.chart .dot.bad { fill: var(--critical); }
+.chart .cross { stroke: var(--text-2); stroke-dasharray: 3 3; }
+.chart text.tag { fill: var(--text); }
 
 #tooltip {
   position: fixed;

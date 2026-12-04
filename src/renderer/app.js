@@ -3,6 +3,7 @@ import { simulate } from '../core/sim.js';
 import { controlChart, SIGNAL_TEXT } from '../core/spc.js';
 import { drawChart, fmt } from './chart.js';
 import { ModelView } from './model3d.js';
+import { buildReport, reportName } from './report.js';
 
 const $ = (id) => document.getElementById(id);
 const api = window.api;
@@ -164,6 +165,18 @@ try {
 }
 new ResizeObserver(() => state && renderChart(buildSeries(state.batch ? state.batch.records : []))).observe($('chart'));
 
+$('btn-report').addEventListener('click', async () => {
+  const records = state && state.batch ? state.batch.records : [];
+  if (!records.length) {
+    alert('В партии нет измерений, отчет пустой.');
+    return;
+  }
+  try {
+    await api.saveReport(buildReport(state, buildSeries(records)), reportName(state));
+  } catch {
+    alert('Не удалось сохранить отчет. Возможно, файл открыт в другой программе.');
+  }
+});
 $('btn-batch').addEventListener('click', () => {
   if (confirm('Начать новую партию? Карта и сравнение начнутся с нуля.')) api.newBatch();
 });

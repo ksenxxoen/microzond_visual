@@ -16,13 +16,14 @@ function el(parent, tag, attrs = {}, text) {
 export const fmt = (v) => (v === null || v === undefined ? '' : v.toFixed(3));
 
 // points: [{n, t, v}], stat: результат controlChart, spec: {lsl, usl}
-export function drawChart(host, points, stat, spec = {}) {
+// limit: сколько последних точек показать
+export function drawChart(host, points, stat, spec = {}, limit = MAX_POINTS) {
   host.innerHTML = '';
   const w = host.clientWidth;
   const h = host.clientHeight;
   if (!points.length || w < 50 || h < 50) return;
 
-  const first = Math.max(0, points.length - MAX_POINTS);
+  const first = Math.max(0, points.length - limit);
   const shown = points.slice(first);
   const signals = stat.signals.slice(first);
   const m = { l: 62, r: 118, t: 14, b: 30 };
