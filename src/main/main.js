@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, clipboard, dialog, ipcMain, protocol, shell } from 'electron';
+import { app, BrowserWindow, Menu, clipboard, ipcMain, protocol, shell } from 'electron';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -7,7 +7,14 @@ import { Config, Store } from './store.js';
 import { Watcher } from './watcher.js';
 
 const root = path.resolve(import.meta.dirname, '..', '..');
-const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' };
+const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2' };
+// Цвета рамки окна по схемам, высота равна шапке интерфейса
+const THEMES = {
+  dark: { page: '#0e1114', color: '#161a1f', symbolColor: '#e8ecef' },
+  light: { page: '#d9dee3', color: '#f5f7f9', symbolColor: '#12171b' },
+};
+const BAR = 56;
+const BAD_NAME = /[\\/:*?"<>|]/;
 
 // Рабочая папка: Документы после установки, examples при разработке
 const baseDir =
@@ -155,7 +162,7 @@ function batchList() {
 function state() {
   return {
     license: core.license(),
-    config: { baseDir, params: config.data.params },
+    config: { baseDir, params: config.data.params, theme: theme(), version: app.getVersion() },
     machines: units.map((unit) => {
       const batch = unit.store.batch;
       const off = locked(unit);
@@ -177,18 +184,68 @@ function state() {
   };
 }
 
+function theme() {
+  return config.data.theme === 'light' ? 'light' : 'dark';
+}
+
+function overlay() {
+  const t = THEMES[theme()];
+  return { color: t.color, symbolColor: t.symbolColor, height: BAR };
+}
+
+async function isDir(dir) {
+  try {
+    return (await fs.promises.stat(dir)).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+// Быстрые места для окна выбора: рабочая папка, документы, диски
+async function places() {
+  const out = [
+    { name: 'Рабочая папка', path: baseDir },
+    { name: 'Документы', path: app.getPath('documents') },
+    { name: 'Рабочий стол', path: app.getPath('desktop') },
+  ];
+  if (process.platform !== 'win32') return [...out, { name: 'Корень', path: '/' }];
+  // Отключенный сетевой диск может долго не отвечать, ждем недолго
+  const probe = (root) =>
+    Promise.race([
+      fs.promises.access(root).then(() => true, () => false),
+      new Promise((done) => setTimeout(() => done(false), 1500)),
+    ]);
+  const roots = 'CDEFGHIJKLMNOPQRSTUVWXYZ'.split('').map((l) => `${l}:\\`);
+  const found = await Promise.all(roots.map(probe));
+  return [...out, ...roots.filter((_r, i) => found[i]).map((r) => ({ name: `Диск ${r.slice(0, 2)}`, path: r }))];
+}
+
+// Содержимое папки для окна выбора. exts: какие файлы показывать.
+async function listDir(dir, exts) {
+  const full = path.resolve(String(dir));
+  try {
+    const items = await fs.promises.readdir(full, { withFileTypes: true });
+    const text = (a, b) => a.localeCompare(b, 'ru', { numeric: true });
+    const shown = items.filter((i) => !i.name.startsWith('.') && !i.name.startsWith('$'));
+    const dirs = shown.filter((i) => i.isDirectory()).map((i) => i.name).sort(text);
+    const files = shown
+      .filter((i) => i.isFile() && exts && exts.includes(path.extname(i.name).slice(1).toLowerCase()))
+      .map((i) => i.name)
+      .sort(text);
+    const parent = path.dirname(full);
+    return { path: full, parent: parent === full ? null : parent, sep: path.sep, dirs: dirs.slice(0, 2000), files: files.slice(0, 2000) };
+  } catch {
+    return { path: full, error: 'Папка недоступна' };
+  }
+}
+
 function send() {
   if (win && !win.isDestroyed()) win.webContents.send('state', state());
 }
 
 // Отчет: страница печатается в PDF в скрытом окне
-async function saveReport(html, name) {
-  if (!core.license().valid) return null;
-  const res = await dialog.showSaveDialog(win, {
-    defaultPath: path.join(baseDir, name),
-    filters: [{ name: 'PDF', extensions: ['pdf'] }],
-  });
-  if (res.canceled || !res.filePath) return null;
+async function saveReport(html, file) {
+  if (!core.license().valid || path.extname(String(file)).toLowerCase() !== '.pdf') return null;
   const page = path.join(app.getPath('temp'), `mz-report-${Date.now()}.html`);
   const hidden = new BrowserWindow({ show: false });
   try {
@@ -199,48 +256,53 @@ async function saveReport(html, name) {
       landscape: true,
       printBackground: true,
     });
-    await fs.promises.writeFile(res.filePath, pdf);
+    await fs.promises.writeFile(file, pdf);
   } finally {
     hidden.destroy();
     fs.promises.unlink(page).catch(() => {});
   }
-  shell.openPath(res.filePath);
-  return res.filePath;
+  shell.openPath(file);
+  return file;
 }
 
-async function installLicense() {
-  const res = await dialog.showOpenDialog(win, {
-    title: 'Файл лицензии',
-    filters: [{ name: 'Лицензия', extensions: ['lic'] }],
-    properties: ['openFile'],
-  });
-  if (res.canceled) return;
-  fs.copyFileSync(res.filePaths[0], path.join(baseDir, 'license.lic'));
+// Ставит файл лицензии, возвращает итог проверки
+function installLicense(file) {
+  if (path.extname(String(file)).toLowerCase() !== '.lic' || fs.statSync(file).size > 65536) return null;
+  fs.copyFileSync(file, path.join(baseDir, 'license.lic'));
   core.refresh();
   tick();
   send();
+  const lic = core.license();
+  return { valid: lic.valid, reason: lic.reason };
 }
 
-async function saveCode() {
-  const res = await dialog.showSaveDialog(win, {
-    defaultPath: path.join(app.getPath('desktop'), 'Код компьютера.txt'),
-    filters: [{ name: 'Текст', extensions: ['txt'] }],
-  });
-  if (!res.canceled && res.filePath) fs.writeFileSync(res.filePath, core.license().code + '\r\n');
+function saveCode(file) {
+  if (path.extname(String(file)).toLowerCase() !== '.txt') return false;
+  fs.writeFileSync(file, core.license().code + '\r\n');
+  return true;
 }
 
 function createWindow() {
   win = new BrowserWindow({
     width: 1600,
     height: 900,
-    backgroundColor: '#191919',
+    minWidth: 1180,
+    minHeight: 700,
+    show: false,
+    backgroundColor: THEMES[theme()].page,
     title: 'Контроль качества деталей',
+    // Своя шапка вместо рамки Windows, кнопки окна в цвет схемы
+    titleBarStyle: 'hidden',
+    titleBarOverlay: overlay(),
     webPreferences: {
       preload: path.join(import.meta.dirname, 'preload.cjs'),
       devTools: !app.isPackaged,
     },
   });
-  win.maximize();
+  win.once('ready-to-show', () => {
+    win.maximize();
+    win.show();
+  });
   win.loadURL('app://local/src/renderer/index.html');
 }
 
@@ -282,9 +344,33 @@ if (!app.requestSingleInstanceLock()) {
       send();
     });
     ipcMain.handle('save-report', (_e, html, name) => saveReport(html, name));
-    ipcMain.handle('install-license', () => installLicense());
+    ipcMain.handle('install-license', (_e, file) => installLicense(file));
     ipcMain.handle('copy-code', () => clipboard.writeText(core.license().code));
-    ipcMain.handle('save-code', () => saveCode());
+    ipcMain.handle('save-code', (_e, file) => saveCode(file));
+    ipcMain.handle('set-theme', (_e, name) => {
+      config.data.theme = name === 'light' ? 'light' : 'dark';
+      config.save();
+      try {
+        win.setTitleBarOverlay(overlay());
+        win.setBackgroundColor(THEMES[theme()].page);
+      } catch {
+        // Рамка без поддержки цвета: схема интерфейса все равно меняется
+      }
+      send();
+    });
+    ipcMain.handle('fs-places', () => places());
+    ipcMain.handle('fs-list', (_e, dir, exts) => listDir(dir, exts));
+    ipcMain.handle('fs-mkdir', async (_e, dir, name) => {
+      const clean = String(name).trim();
+      if (!clean || BAD_NAME.test(clean) || clean.length > 100) return null;
+      const full = path.join(String(dir), clean);
+      try {
+        await fs.promises.mkdir(full);
+        return full;
+      } catch {
+        return null;
+      }
+    });
 
     ipcMain.handle('add-machine', () => {
       const max = core.license().maxMachines;
@@ -305,19 +391,16 @@ if (!app.requestSingleInstanceLock()) {
       config.save();
       send();
     });
-    ipcMain.handle('pick-folder', async (_e, id, kind) => {
+    ipcMain.handle('set-folder', async (_e, id, kind, dir) => {
       const unit = unitById(id);
-      const key = kind === 'prog' ? 'progDir' : 'resultDir';
-      const res = await dialog.showOpenDialog(win, {
-        defaultPath: config.dir(unit.machine, key),
-        properties: ['openDirectory'],
-      });
-      if (res.canceled) return;
-      unit.machine[key] = res.filePaths[0];
+      const full = path.resolve(String(dir));
+      if (!(await isDir(full))) return false;
+      unit.machine[kind === 'prog' ? 'progDir' : 'resultDir'] = full;
       config.save();
       unit.watcher.reset();
       tick();
       send();
+      return true;
     });
 
     createWindow();

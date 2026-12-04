@@ -3,14 +3,18 @@ import * as THREE from '../../node_modules/three/build/three.module.js';
 
 const STEPS = 96;
 const SMOOTH_COS = Math.cos((30 * Math.PI) / 180);
+// Исходный вид и время плавного поворота к нему
+const HOME = { az: 0.6, el: 0.3, zoom: 0.85 };
+const TURN_MS = 320;
+const calm = window.matchMedia('(prefers-reduced-motion: reduce)');
 
 export class ModelView {
-  constructor(host, clear = 0x191919) {
+  constructor(host, clear = 0x161a1f) {
     this.host = host;
     this.section = true;
     this.profile = null;
-    this.renderer = new THREE.WebGLRenderer({ antialias: true });
-    this.renderer.setPixelRatio(window.devicePixelRatio);
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'low-power' });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.setClearColor(clear);
     host.appendChild(this.renderer.domElement);
 
@@ -30,7 +34,9 @@ export class ModelView {
     });
 
     this.radius = 100;
-    this.resetView(false);
+    this.frame = 0;
+    this.tween = null;
+    Object.assign(this, HOME);
     this.bindMouse();
     new ResizeObserver(() => this.resize()).observe(host);
     this.resize();
@@ -43,7 +49,19 @@ export class ModelView {
     for (const p of profile) maxR = Math.max(maxR, p[1]);
     this.radius = Math.hypot(length / 2, maxR);
     this.rebuild();
+    // Новая деталь плавно доворачивается к исходному виду
+    this.az = HOME.az - 0.5;
+    this.el = HOME.el;
+    this.zoom = HOME.zoom * 1.12;
     this.resetView();
+  }
+
+  // Цвета под схему оформления: фон, металл, срез
+  setTheme(clear, skin, cut) {
+    this.renderer.setClearColor(clear);
+    this.skin.color.set(skin);
+    this.cut.color.set(cut);
+    this.render();
   }
 
   setSection(on) {
@@ -52,11 +70,14 @@ export class ModelView {
     this.render();
   }
 
-  resetView(draw = true) {
-    this.az = 0.6;
-    this.el = 0.3;
-    this.zoom = 0.85;
-    if (draw) this.render();
+  resetView() {
+    if (calm.matches) {
+      Object.assign(this, HOME);
+      this.tween = null;
+    } else {
+      this.tween = { from: { az: this.az, el: this.el, zoom: this.zoom }, t0: performance.now() };
+    }
+    this.render();
   }
 
   rebuild() {
@@ -88,10 +109,25 @@ export class ModelView {
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
-    this.render();
+    // Сразу, иначе при изменении размера холст мигает
+    this.draw();
   }
 
+  // Кадр рисуется не чаще одного раза за обновление экрана
   render() {
+    if (!this.frame) this.frame = requestAnimationFrame(() => this.draw());
+  }
+
+  draw() {
+    cancelAnimationFrame(this.frame);
+    this.frame = 0;
+    if (this.tween) {
+      const k = Math.min(1, (performance.now() - this.tween.t0) / TURN_MS);
+      const e = 1 - Math.pow(1 - k, 3);
+      for (const key in HOME) this[key] = this.tween.from[key] + (HOME[key] - this.tween.from[key]) * e;
+      if (k < 1) this.render();
+      else this.tween = null;
+    }
     const fov = (this.camera.fov * Math.PI) / 180;
     const fit = Math.min(1, this.camera.aspect);
     const dist = (this.radius / Math.sin(fov / 2) / fit) * 1.05 * this.zoom;
@@ -110,6 +146,7 @@ export class ModelView {
     const c = this.renderer.domElement;
     let drag = null;
     c.addEventListener('pointerdown', (e) => {
+      this.tween = null;
       drag = { x: e.clientX, y: e.clientY };
       c.setPointerCapture(e.pointerId);
     });
@@ -121,8 +158,10 @@ export class ModelView {
       this.render();
     });
     c.addEventListener('pointerup', () => (drag = null));
+    c.addEventListener('pointercancel', () => (drag = null));
     c.addEventListener('wheel', (e) => {
       e.preventDefault();
+      this.tween = null;
       this.zoom = Math.max(0.2, Math.min(3, this.zoom * (e.deltaY > 0 ? 1.1 : 0.9)));
       this.render();
     }, { passive: false });
@@ -181,7 +220,8 @@ function latheGeometry(pts, start, sweep) {
 let thumbView = null;
 const thumbs = new Map();
 
-export function thumbnail(key, profile, length) {
+// colors: [фон, металл, срез] текущей схемы
+export function thumbnail(key, profile, length, colors) {
   if (thumbs.has(key)) return thumbs.get(key);
   let url = null;
   try {
@@ -189,13 +229,20 @@ export function thumbnail(key, profile, length) {
       const box = document.createElement('div');
       box.style.cssText = 'position:fixed;left:-5000px;top:0;width:360px;height:204px';
       document.body.appendChild(box);
-      thumbView = new ModelView(box, 0x242424);
+      thumbView = new ModelView(box);
     }
+    thumbView.setTheme(...colors);
     thumbView.setProfile(profile, length);
+    thumbView.tween = null;
+    Object.assign(thumbView, HOME);
+    thumbView.draw();
     url = thumbView.renderer.domElement.toDataURL('image/png');
   } catch {
     url = null;
   }
+  if (thumbs.size > 400) thumbs.clear();
   thumbs.set(key, url);
   return url;
 }
+
+export const hasThumb = (key) => thumbs.has(key);

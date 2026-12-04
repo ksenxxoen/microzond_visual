@@ -1,5 +1,5 @@
 // Карта Шухарта в SVG: точки, средняя линия, контрольные границы.
-import { SIGNAL_TEXT } from './signals.js';
+import { SIGNAL_TEXT, isBad } from './signals.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 const MAX_POINTS = 50;
@@ -16,10 +16,11 @@ function el(parent, tag, attrs = {}, text) {
 export const fmt = (v) => (v === null || v === undefined ? '' : v.toFixed(3));
 
 // points: [{n, t, v}], stat: расчет карты, spec: {lsl, usl}
-// opts.limit: сколько точек показать, opts.picked: номер выбранной детали,
-// opts.onPick: вызов при щелчке по точке
+// opts.limit: сколько точек показать, 0: все. opts.picked: номер выбранной детали.
+// opts.onPick: вызов при щелчке по точке. opts.animate: прорисовать линию заново.
+// opts.pop: выделить появление последней точки.
 export function drawChart(host, points, stat, spec = {}, opts = {}) {
-  const limit = opts.limit || MAX_POINTS;
+  const limit = opts.limit === 0 ? points.length : opts.limit || MAX_POINTS;
   host.innerHTML = '';
   const w = host.clientWidth;
   const h = host.clientHeight;
@@ -31,14 +32,14 @@ export function drawChart(host, points, stat, spec = {}, opts = {}) {
   if (at >= 0 && at < first) first = Math.max(0, at - Math.floor(limit / 2));
   const shown = points.slice(first, first + limit);
   const signals = stat.signals.slice(first, first + limit);
-  const m = { l: 62, r: 118, t: 14, b: 30 };
+  const m = { l: 64, r: 112, t: 16, b: 30 };
 
   const lines = [];
   if (stat.ucl !== null) {
     lines.push({ v: stat.ucl, cls: 'limit', name: 'ВКГ' });
     lines.push({ v: stat.lcl, cls: 'limit', name: 'НКГ' });
   }
-  lines.push({ v: stat.mean, cls: 'center', name: 'Среднее' });
+  lines.push({ v: stat.mean, cls: 'center', name: 'CL' });
   if (spec.usl !== undefined) lines.push({ v: spec.usl, cls: 'spec', name: 'Допуск' });
   if (spec.lsl !== undefined) lines.push({ v: spec.lsl, cls: 'spec', name: 'Допуск' });
 
@@ -54,7 +55,11 @@ export function drawChart(host, points, stat, spec = {}, opts = {}) {
   const x = (n) => m.l + ((n - nMin) / (nMax - nMin)) * (w - m.l - m.r - 12) + 6;
   const y = (v) => m.t + ((hi - v) / (hi - lo)) * (h - m.t - m.b);
 
-  const svg = el(host, 'svg', { viewBox: `0 0 ${w} ${h}` });
+  const svg = el(host, 'svg', { viewBox: `0 0 ${w} ${h}`, class: opts.animate ? 'draw' : '' });
+  // Полоса между контрольными границами
+  if (stat.ucl !== null) {
+    el(svg, 'rect', { class: 'band', x: m.l, y: y(stat.ucl), width: w - m.l - m.r, height: Math.max(0, y(stat.lcl) - y(stat.ucl)) });
+  }
 
   const step = niceStep((hi - lo) / 5);
   for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) {
@@ -79,20 +84,22 @@ export function drawChart(host, points, stat, spec = {}, opts = {}) {
   }
 
   const cross = el(svg, 'line', { class: 'cross', y1: m.t, y2: h - m.b, visibility: 'hidden' });
-  el(svg, 'polyline', { class: 'data', points: shown.map((p) => `${x(p.n)},${y(p.v)}`).join(' ') });
+  el(svg, 'polyline', { class: 'data', pathLength: 1, points: shown.map((p) => `${x(p.n)},${y(p.v)}`).join(' ') });
   shown.forEach((p, i) => {
     const cx = x(p.n);
     const cy = y(p.v);
     // Сигнальные точки рисуем ромбом, не только цветом
+    const fresh = opts.pop && i === shown.length - 1 ? ' pop' : '';
+    const g = el(svg, 'g', { class: `mark${fresh}`, style: `transform-origin:${cx}px ${cy}px` });
     if (signals[i]) {
-      el(svg, 'rect', {
-        class: 'dot bad', x: cx - 5, y: cy - 5, width: 10, height: 10,
+      el(g, 'rect', {
+        class: `dot ${isBad(signals[i]) ? 'bad' : 'warn'}`, x: cx - 5, y: cy - 5, width: 10, height: 10,
         transform: `rotate(45 ${cx} ${cy})`,
       });
     } else {
-      el(svg, 'circle', { class: 'dot', cx, cy, r: 4 });
+      el(g, 'circle', { class: 'dot', cx, cy, r: 3.5 });
     }
-    if (p.n === opts.picked) el(svg, 'circle', { class: 'dot picked', cx, cy, r: 7, 'fill-opacity': 0 });
+    if (p.n === opts.picked) el(svg, 'rect', { class: 'picked', x: cx - 9, y: cy - 9, width: 18, height: 18 });
   });
 
   const nearest = (e) => {
@@ -107,8 +114,16 @@ export function drawChart(host, points, stat, spec = {}, opts = {}) {
     svg.classList.add('pick');
     svg.addEventListener('click', (e) => opts.onPick(shown[nearest(e)].n));
   }
+  let last = -1;
   svg.addEventListener('mousemove', (e) => {
     const best = nearest(e);
+    if (best !== last) fill(best);
+    last = best;
+    const tw = tooltip.offsetWidth;
+    const left = e.clientX + 14 + tw > window.innerWidth ? e.clientX - tw - 14 : e.clientX + 14;
+    tooltip.style.transform = `translate(${left}px, ${e.clientY + 14}px)`;
+  });
+  const fill = (best) => {
     const p = shown[best];
     cross.setAttribute('x1', x(p.n));
     cross.setAttribute('x2', x(p.n));
@@ -117,14 +132,11 @@ export function drawChart(host, points, stat, spec = {}, opts = {}) {
     const sig = signals[best] ? `<br>${SIGNAL_TEXT[signals[best]]}` : '';
     tooltip.innerHTML = `Деталь ${p.n}<br><b>${fmt(p.v)}</b><br>${time}${sig}`;
     tooltip.hidden = false;
-    const tw = tooltip.offsetWidth;
-    const left = e.clientX + 14 + tw > window.innerWidth ? e.clientX - tw - 14 : e.clientX + 14;
-    tooltip.style.left = `${left}px`;
-    tooltip.style.top = `${e.clientY + 14}px`;
-  });
+  };
   svg.addEventListener('mouseleave', () => {
     cross.setAttribute('visibility', 'hidden');
     tooltip.hidden = true;
+    last = -1;
   });
 }
 

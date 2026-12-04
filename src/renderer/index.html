@@ -3,112 +3,157 @@
 <head>
   <meta charset="utf-8">
   <title>Контроль качества деталей</title>
+  <script>document.documentElement.dataset.theme = localStorage.getItem('theme') === 'light' ? 'light' : 'dark';</script>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
+  <nav id="rail">
+    <div class="logo"><span>MZ</span></div>
+    <button data-page="main"><svg viewBox="0 0 24 24"><path d="M3 19h18M5 15l4-5 4 3 6-8"/></svg>Контроль</button>
+    <button data-page="list"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="7" height="7"/><rect x="14" y="4" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>Партии</button>
+    <button id="btn-report"><svg viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6zM15 3v4h4M9 12h7M9 16h7"/></svg>Отчет</button>
+    <div class="gap"></div>
+    <button data-page="settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/></svg>Настройки</button>
+  </nav>
+
   <header>
-    <div class="head-main">
-      <span class="label">Программа</span>
-      <span id="program" class="strong">нет</span>
-      <span class="label">Партия</span>
-      <span id="batch" class="strong">нет</span>
-      <span class="label">Деталей</span>
-      <span id="count" class="strong">0</span>
-      <span id="archive" class="tag" hidden>Архив</span>
-    </div>
-    <div class="head-actions">
-      <span id="notice" class="tag" hidden></span>
-      <span id="lic-info" class="label"></span>
-      <div id="machines"></div>
-      <button id="btn-current" class="on" hidden>К текущей партии</button>
-      <button id="btn-list">Партии</button>
-      <button id="btn-report">Отчет</button>
-      <button id="btn-batch">Новая партия</button>
-      <button id="btn-settings">Настройки</button>
-    </div>
+    <button id="machine" class="field machine">
+      <span class="name"><span class="cap">Станок</span><b id="machine-name"></b></span>
+      <span id="machine-alarms" class="chip" hidden></span>
+      <svg class="chev" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>
+    </button>
+    <div class="field"><span class="cap">Программа</span><b id="program" class="num">нет</b></div>
+    <div class="field wide"><span class="cap">Деталь</span><b id="part">нет</b></div>
+    <div class="field"><span class="cap">Партия</span><b><span id="batch" class="num">нет</span><span id="archive" class="tag" hidden>Архив</span></b></div>
+    <div class="field"><span class="cap">Деталей в партии</span><b id="count" class="num">0</b><div id="meter" class="meter"><i id="meter-fill"></i></div></div>
+    <div id="notice" class="notice" hidden></div>
+    <div class="spacer"></div>
+    <button id="btn-current" class="btn" hidden>К текущей партии</button>
+    <button id="btn-batch" class="btn">Новая партия</button>
+    <div class="field clock"><span id="clock-date" class="cap"></span><b id="clock-time" class="num"></b></div>
+    <div class="winbar"></div>
   </header>
 
-  <main id="page-main">
-    <section id="chart-panel" class="panel">
-      <div class="panel-head">
-        <h2 id="chart-title">Карта Шухарта</h2>
-        <div id="chart-stats" class="stats"></div>
-      </div>
-      <div id="chart" class="panel-body chart"></div>
-    </section>
+  <div id="pages">
+    <main id="page-main" class="page">
+      <section id="chart-panel" class="panel">
+        <div class="phead">
+          <span id="chart-title" class="cap title">Карта Шухарта</span>
+          <div id="chart-stats" class="stats"></div>
+          <div class="right"><div id="chart-limit" class="seg"><button data-n="25">25</button><button data-n="50">50</button><button data-n="0">Все</button></div></div>
+        </div>
+        <div id="chart" class="pbody chart"></div>
+      </section>
 
-    <section id="model-panel" class="panel">
-      <div class="panel-head">
-        <h2>Модель детали</h2>
-        <div id="model-stats" class="stats"></div>
-        <div class="head-actions">
-          <button id="btn-section" class="on">Разрез</button>
-          <button id="btn-view">Сбросить вид</button>
+      <section id="model-panel" class="panel">
+        <div class="phead">
+          <span class="cap title">Модель детали</span>
+          <div id="model-stats" class="stats"></div>
+          <div class="right">
+            <div id="model-mode" class="seg"><button data-cut="1" class="on">Разрез</button><button data-cut="">Целая</button></div>
+            <div class="seg"><button id="btn-view">Сбросить вид</button></div>
+          </div>
+        </div>
+        <div id="model" class="pbody"></div>
+      </section>
+
+      <section id="table-panel" class="panel">
+        <div class="phead">
+          <span class="cap title">Контроль детали</span>
+          <div class="right">
+            <div id="nav" class="seg">
+              <button id="nav-first" title="Первая деталь"><svg viewBox="0 0 24 24"><path d="M18 6l-6 6 6 6M11 6l-6 6 6 6"/></svg></button>
+              <button id="nav-prev" title="Предыдущая деталь"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button>
+              <span id="nav-pos" class="num"></span>
+              <button id="nav-next" title="Следующая деталь"><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>
+              <button id="nav-last" title="Последняя деталь"><svg viewBox="0 0 24 24"><path d="M6 6l6 6-6 6M13 6l6 6-6 6"/></svg></button>
+            </div>
+          </div>
+        </div>
+        <div id="band"></div>
+        <div id="table" class="pbody scroll"></div>
+      </section>
+    </main>
+
+    <section id="page-list" class="page" hidden>
+      <div class="page-head">
+        <h1>Список партий</h1>
+        <span id="list-count" class="cap"></span>
+        <div class="right">
+          <span class="cap">Сортировка</span>
+          <div id="list-sort" class="seg"><button data-sort="date">Дата</button><button data-sort="machine">Станок</button><button data-sort="part">Деталь</button></div>
         </div>
       </div>
-      <div id="model" class="panel-body"></div>
+      <div id="cards" class="scroll"></div>
     </section>
 
-    <section id="table-panel" class="panel">
-      <div class="panel-head">
-        <h2>Сравнение деталей</h2>
-        <div id="table-stats" class="stats"></div>
-        <div id="nav" class="head-actions">
-          <button id="nav-prev">Назад</button>
-          <button id="nav-next">Вперед</button>
-          <button id="nav-last">Последняя</button>
-        </div>
+    <section id="page-settings" class="page" hidden>
+      <div class="page-head"><h1>Настройки</h1></div>
+      <div class="settings scroll">
+        <section class="panel">
+          <div class="phead"><span class="cap title">Оформление</span></div>
+          <div class="set-row">
+            <div><b>Цветовая схема</b><small>Отчет всегда светлый, для печати</small></div>
+            <div id="theme" class="seg big"><button data-theme="dark">Темная</button><button data-theme="light">Светлая</button></div>
+          </div>
+        </section>
+        <section class="panel">
+          <div class="phead">
+            <span class="cap title">Станки</span>
+            <span id="machine-limit" class="stats"></span>
+            <div class="right"><button id="btn-add" class="btn small">Добавить станок</button></div>
+          </div>
+          <div id="machine-rows"></div>
+        </section>
+        <section class="panel">
+          <div class="phead"><span class="cap title">Лицензия</span></div>
+          <div id="set-license" class="lic-grid"></div>
+          <div class="set-row">
+            <div><b>Код компьютера</b><small>Нужен поставщику для выпуска лицензии</small></div>
+            <div id="set-code" class="code"></div>
+          </div>
+          <div class="set-actions">
+            <button id="set-copy" class="btn">Скопировать код</button>
+            <button id="set-save" class="btn">Сохранить код в файл</button>
+            <button id="set-load" class="btn">Заменить лицензию</button>
+          </div>
+        </section>
       </div>
-      <div id="table" class="panel-body"></div>
     </section>
-  </main>
+  </div>
 
-  <section id="page-list" class="page" hidden>
-    <div class="list-head">
-      <h1>Список партий</h1>
-      <label class="label">Сортировка
-        <select id="list-sort">
-          <option value="date">по дате</option>
-          <option value="machine">по станку</option>
-          <option value="part">по названию детали</option>
-        </select>
-      </label>
-    </div>
-    <div id="cards"></div>
-  </section>
-
-  <section id="page-settings" class="page" hidden>
-    <h1>Настройки</h1>
-    <h2>Станки</h2>
-    <div id="machine-rows"></div>
-    <div class="head-actions">
-      <button id="btn-add">Добавить станок</button>
-      <span id="machine-limit" class="label"></span>
-    </div>
-    <h2>Лицензия</h2>
-    <div id="set-license" class="label"></div>
-    <div id="set-code" class="code"></div>
-    <div class="head-actions">
-      <button id="set-copy">Скопировать код</button>
-      <button id="set-save">Сохранить код в файл</button>
-      <button id="set-load">Заменить лицензию</button>
-    </div>
-  </section>
+  <footer>
+    <span id="watch"><i class="led"></i><span id="watch-text"></span></span>
+    <span class="grow">Результаты <b id="foot-dir"></b></span>
+    <span>Последнее измерение <b id="foot-last" class="num"></b></span>
+    <span id="foot-lic"></span>
+    <span>Версия <b id="foot-ver" class="num"></b></span>
+  </footer>
 
   <div id="license" hidden>
     <div class="lic-box">
-      <h1 id="lic-title">Требуется лицензия</h1>
-      <p id="lic-reason"></p>
-      <p class="label">Отправьте код компьютера поставщику программы. В ответ придет файл лицензии, загрузите его кнопкой ниже.</p>
-      <div id="lic-code" class="code"></div>
-      <div class="head-actions">
-        <button id="lic-copy">Скопировать код</button>
-        <button id="lic-save">Сохранить код в файл</button>
-        <button id="lic-load" class="on">Загрузить лицензию</button>
+      <div class="modal-head" id="lic-title">Требуется лицензия</div>
+      <div class="modal-body">
+        <p id="lic-reason" class="lic-reason"></p>
+        <p>Отправьте код компьютера поставщику программы. В ответ придет файл лицензии, загрузите его кнопкой ниже.</p>
+        <span class="cap">Код компьютера</span>
+        <div id="lic-code" class="code"></div>
+      </div>
+      <div class="modal-foot">
+        <button id="lic-copy" class="btn">Скопировать код</button>
+        <button id="lic-save" class="btn">Сохранить код в файл</button>
+        <button id="lic-load" class="btn primary">Загрузить лицензию</button>
       </div>
     </div>
   </div>
 
+  <div id="picker" hidden>
+    <input id="picker-find" type="text" class="input" placeholder="Поиск станка" spellcheck="false">
+    <div id="picker-list" class="scroll"></div>
+  </div>
+
+  <div id="layer"></div>
+  <div id="toasts"></div>
   <div id="tooltip" hidden></div>
   <script type="module" src="app.js"></script>
 </body>

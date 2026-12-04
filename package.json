@@ -1,6 +1,6 @@
 {
   "name": "microzond-visual",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Контроль качества деталей ЧПУ: 3D-модель по программе, сравнение измерений, карта Шухарта",
   "main": "src/main/main.js",
   "private": true,
