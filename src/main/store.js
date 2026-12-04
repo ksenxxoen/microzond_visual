@@ -1,4 +1,4 @@
-// Настройки и история измерений в файлах JSON рядом с программой.
+// Настройки и история измерений в файлах JSON в рабочей папке.
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -34,6 +34,7 @@ export class Store {
     this.config = { ...DEFAULTS, ...readJson(this.configFile, {}) };
     this.history = readJson(this.historyFile, { lastResultSig: null, batches: [] });
     if (!fs.existsSync(this.configFile)) this.saveConfig();
+    for (const key of ['progDir', 'resultDir']) fs.mkdirSync(this.dir(key), { recursive: true });
   }
 
   dir(key) {
@@ -52,6 +53,10 @@ export class Store {
     return this.history.batches[this.history.batches.length - 1] || null;
   }
 
+  batchById(id) {
+    return this.history.batches.find((b) => b.id === id) || null;
+  }
+
   startBatch(program) {
     const id = (this.batch ? this.batch.id : 0) + 1;
     this.history.batches.push({ id, program, startedAt: Date.now(), records: [] });
@@ -64,5 +69,23 @@ export class Store {
     records.push({ n: records.length + 1, t: time, values });
     this.history.lastResultSig = sig;
     this.saveHistory();
+  }
+
+  // Текст программы хранится по партиям, чтобы строить модель в истории
+  programFile(id) {
+    return path.join(this.baseDir, 'data', 'programs', `${id}.txt`);
+  }
+
+  saveProgram(id, text) {
+    fs.mkdirSync(path.dirname(this.programFile(id)), { recursive: true });
+    fs.writeFileSync(this.programFile(id), text, 'latin1');
+  }
+
+  loadProgram(id) {
+    try {
+      return fs.readFileSync(this.programFile(id), 'latin1');
+    } catch {
+      return null;
+    }
   }
 }

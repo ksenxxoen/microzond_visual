@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { parseResult } from '../core/results.js';
+import { parseResult } from './results.js';
 
 // Самый свежий файл в папке
 function latestFile(dir) {
@@ -20,9 +20,12 @@ function latestFile(dir) {
 }
 
 export class Watcher {
-  constructor(store, onChange) {
+  // isActive: работа разрешена лицензией
+  constructor(store, onChange, isActive = () => true) {
     this.store = store;
     this.onChange = onChange;
+    this.isActive = isActive;
+    this.active = null;
     this.program = null;
     this.errors = { prog: null, result: null };
     this.reset();
@@ -39,8 +42,15 @@ export class Watcher {
   }
 
   tick() {
+    const active = this.isActive();
+    const switched = active !== this.active;
+    this.active = active;
+    if (!active) {
+      if (switched) this.onChange();
+      return;
+    }
     const before = JSON.stringify(this.errors);
-    let changed = this.checkProgram();
+    let changed = this.checkProgram() || switched;
     changed = this.checkResult() || changed;
     if (changed || before !== JSON.stringify(this.errors)) this.onChange();
   }
@@ -58,6 +68,7 @@ export class Watcher {
       this.program = { name: f.name, text };
       // Новая партия только при смене имени файла программы
       if (!store.batch || store.batch.program !== f.name) store.startBatch(f.name);
+      store.saveProgram(store.batch.id, text);
       return true;
     } catch {
       this.errors.prog = 'Папка программ недоступна';

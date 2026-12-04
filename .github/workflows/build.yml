@@ -14,9 +14,16 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - run: cargo test --release
+        working-directory: native
+      - run: npm run native
       - run: npm test
-      - run: npx electron-builder --win portable --x64 --publish never
+      - run: npx electron-builder --win nsis --x64 --publish never
       - uses: actions/upload-artifact@v4
         with:
           name: MicrozondVisual
-          path: dist/MicrozondVisual.exe
+          path: dist/MicrozondVisual-Setup.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MicrozondLicense
+          path: native/target/release/MicrozondLicense.exe

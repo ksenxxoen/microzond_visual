@@ -14,16 +14,21 @@
       <span id="batch" class="strong">нет</span>
       <span class="label">Деталей</span>
       <span id="count" class="strong">0</span>
+      <span id="archive" class="tag" hidden>Архив</span>
     </div>
     <div class="head-actions">
+      <span id="lic-info" class="label"></span>
+      <button id="btn-current" class="on" hidden>К текущей партии</button>
+      <button id="btn-list">Партии</button>
       <button id="btn-report">Отчет</button>
       <button id="btn-batch">Новая партия</button>
       <button id="btn-prog">Папка программ</button>
       <button id="btn-result">Папка результатов</button>
+      <button id="btn-license">Лицензия</button>
     </div>
   </header>
 
-  <main>
+  <main id="page-main">
     <section id="chart-panel" class="panel">
       <div class="panel-head">
         <h2 id="chart-title">Карта Шухарта</h2>
@@ -48,10 +53,35 @@
       <div class="panel-head">
         <h2>Сравнение деталей</h2>
         <div id="table-stats" class="stats"></div>
+        <div id="nav" class="head-actions">
+          <button id="nav-prev">Назад</button>
+          <button id="nav-next">Вперед</button>
+          <button id="nav-last">Последняя</button>
+        </div>
       </div>
       <div id="table" class="panel-body"></div>
     </section>
   </main>
+
+  <section id="page-list" hidden>
+    <h1>Список партий</h1>
+    <div id="cards"></div>
+  </section>
+
+  <div id="license" hidden>
+    <div class="lic-box">
+      <h1 id="lic-title">Требуется лицензия</h1>
+      <p id="lic-reason"></p>
+      <p class="label">Отправьте код компьютера поставщику программы. В ответ придет файл лицензии, загрузите его кнопкой ниже.</p>
+      <div id="lic-code"></div>
+      <div class="head-actions">
+        <button id="lic-copy">Скопировать код</button>
+        <button id="lic-save">Сохранить код в файл</button>
+        <button id="lic-load" class="on">Загрузить лицензию</button>
+        <button id="lic-close" hidden>Закрыть</button>
+      </div>
+    </div>
+  </div>
 
   <div id="tooltip" hidden></div>
   <script type="module" src="app.js"></script>

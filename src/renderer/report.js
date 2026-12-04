@@ -1,5 +1,5 @@
 // Отчет по партии: карта Шухарта по каждому параметру и таблица всех деталей.
-import { controlChart, SIGNAL_TEXT } from '../core/spc.js';
+import { SIGNAL_TEXT, isBad } from './signals.js';
 import { drawChart, fmt } from './chart.js';
 
 const COLUMNS = 10;
@@ -39,8 +39,7 @@ td.warn { background: #fdeebf; }
 
 const date = (t) => new Date(t).toLocaleString('ru-RU');
 
-export function reportName(state) {
-  const b = state.batch;
+export function reportName(b) {
   const prog = (b.program || 'detal').replace(/\.[^.]*$/, '').replace(/[^\wа-яА-Я-]+/g, '_');
   const day = new Date().toISOString().slice(0, 10);
   return `Отчет_${prog}_партия${b.id}_${day}.pdf`;
@@ -51,27 +50,23 @@ function chartSvg(points, stat, spec) {
   const box = document.createElement('div');
   box.style.cssText = 'position:fixed;left:-5000px;top:0;width:1040px;height:250px';
   document.body.appendChild(box);
-  drawChart(box, points, stat, spec, Infinity);
+  drawChart(box, points, stat, spec, { limit: Infinity });
   const svg = box.innerHTML;
   box.remove();
   return svg;
 }
 
-export function buildReport(state, series) {
-  const b = state.batch;
-  const params = state.config.params;
+// b: партия с расчетом карт, params: названия и допуски, series: ряды по параметрам
+export function buildReport(b, params, series) {
   const marks = new Map();
   let charts = '';
 
   for (const [id, points] of series) {
     const spec = params[id] || {};
     const values = points.map((p) => p.v);
-    const c = controlChart(values);
-    const flags = points.map((p, i) => {
-      if (spec.usl !== undefined && p.v > spec.usl) return 'limit';
-      if (spec.lsl !== undefined && p.v < spec.lsl) return 'limit';
-      return c.signals[i];
-    });
+    const c = b.charts[id];
+    if (!c) continue;
+    const flags = c.signals;
     points.forEach((p, i) => flags[i] && marks.set(`${id}|${p.n}`, flags[i]));
     const signals = flags.filter(Boolean).length;
     const items = [
@@ -106,7 +101,7 @@ export function buildReport(state, series) {
         const cells = part
           .map((id) => {
             const mark = marks.get(`${id}|${rec.n}`);
-            const cls = mark === 'limit' ? 'bad' : mark ? 'warn' : '';
+            const cls = isBad(mark) ? 'bad' : mark ? 'warn' : '';
             const title = mark ? SIGNAL_TEXT[mark] : '';
             return `<td class="${cls}" title="${title}">${fmt(rec.values[id])}</td>`;
           })

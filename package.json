@@ -1,28 +1,44 @@
 {
   "name": "microzond-visual",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Контроль качества деталей ЧПУ: 3D-модель по программе, сравнение измерений, карта Шухарта",
   "main": "src/main/main.js",
   "private": true,
   "scripts": {
+    "native": "node scripts/build-native.mjs",
     "start": "electron .",
     "test": "node --test",
-    "dist": "electron-builder --win portable --x64"
+    "dist": "npm run native && electron-builder --win nsis --x64 --publish never"
   },
   "build": {
     "appId": "local.microzond.visual",
     "productName": "MicrozondVisual",
     "files": [
       "src/**/*",
+      "native/mz_core.node",
       "package.json",
       "!node_modules/three/examples",
       "!node_modules/three/src"
     ],
-    "win": {
-      "target": "portable"
+    "asarUnpack": [
+      "native/mz_core.node"
+    ],
+    "electronFuses": {
+      "runAsNode": false,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "enableEmbeddedAsarIntegrityValidation": true,
+      "onlyLoadAppFromAsar": true,
+      "grantFileProtocolExtraPrivileges": false
     },
-    "portable": {
-      "artifactName": "MicrozondVisual.exe"
+    "win": {
+      "target": "nsis"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "artifactName": "MicrozondVisual-Setup.exe",
+      "shortcutName": "Контроль качества деталей"
     }
   },
   "dependencies": {

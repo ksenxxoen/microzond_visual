@@ -2,3 +2,7 @@ node_modules/
 dist/
 examples/data/
 examples/config.json
+examples/license.lic
+native/target/
+native/mz_core.node
+private.key

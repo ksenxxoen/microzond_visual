@@ -5,13 +5,13 @@ const STEPS = 96;
 const SMOOTH_COS = Math.cos((30 * Math.PI) / 180);
 
 export class ModelView {
-  constructor(host) {
+  constructor(host, clear = 0x191919) {
     this.host = host;
     this.section = true;
     this.profile = null;
     this.renderer = new THREE.WebGLRenderer({ antialias: true });
     this.renderer.setPixelRatio(window.devicePixelRatio);
-    this.renderer.setClearColor(0x191919);
+    this.renderer.setClearColor(clear);
     host.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
@@ -175,4 +175,27 @@ function latheGeometry(pts, start, sweep) {
   g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
   g.setIndex(index);
   return g;
+}
+
+// Картинка модели для списка партий. Один скрытый вид на все картинки.
+let thumbView = null;
+const thumbs = new Map();
+
+export function thumbnail(key, profile, length) {
+  if (thumbs.has(key)) return thumbs.get(key);
+  let url = null;
+  try {
+    if (!thumbView) {
+      const box = document.createElement('div');
+      box.style.cssText = 'position:fixed;left:-5000px;top:0;width:360px;height:204px';
+      document.body.appendChild(box);
+      thumbView = new ModelView(box, 0x242424);
+    }
+    thumbView.setProfile(profile, length);
+    url = thumbView.renderer.domElement.toDataURL('image/png');
+  } catch {
+    url = null;
+  }
+  thumbs.set(key, url);
+  return url;
 }

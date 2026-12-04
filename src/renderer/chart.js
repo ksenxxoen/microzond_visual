@@ -1,5 +1,5 @@
 // Карта Шухарта в SVG: точки, средняя линия, контрольные границы.
-import { SIGNAL_TEXT } from '../core/spc.js';
+import { SIGNAL_TEXT } from './signals.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 const MAX_POINTS = 50;
@@ -15,17 +15,22 @@ function el(parent, tag, attrs = {}, text) {
 
 export const fmt = (v) => (v === null || v === undefined ? '' : v.toFixed(3));
 
-// points: [{n, t, v}], stat: результат controlChart, spec: {lsl, usl}
-// limit: сколько последних точек показать
-export function drawChart(host, points, stat, spec = {}, limit = MAX_POINTS) {
+// points: [{n, t, v}], stat: расчет карты, spec: {lsl, usl}
+// opts.limit: сколько точек показать, opts.picked: номер выбранной детали,
+// opts.onPick: вызов при щелчке по точке
+export function drawChart(host, points, stat, spec = {}, opts = {}) {
+  const limit = opts.limit || MAX_POINTS;
   host.innerHTML = '';
   const w = host.clientWidth;
   const h = host.clientHeight;
   if (!points.length || w < 50 || h < 50) return;
 
-  const first = Math.max(0, points.length - limit);
-  const shown = points.slice(first);
-  const signals = stat.signals.slice(first);
+  // Окно точек: последние, либо вокруг выбранной детали
+  let first = Math.max(0, points.length - limit);
+  const at = points.findIndex((p) => p.n === opts.picked);
+  if (at >= 0 && at < first) first = Math.max(0, at - Math.floor(limit / 2));
+  const shown = points.slice(first, first + limit);
+  const signals = stat.signals.slice(first, first + limit);
   const m = { l: 62, r: 118, t: 14, b: 30 };
 
   const lines = [];
@@ -85,17 +90,25 @@ export function drawChart(host, points, stat, spec = {}, limit = MAX_POINTS) {
         transform: `rotate(45 ${cx} ${cy})`,
       });
     } else {
-      el(svg, 'circle', { class: 'dot', cx, cy, r: i === shown.length - 1 ? 6 : 4 });
+      el(svg, 'circle', { class: 'dot', cx, cy, r: 4 });
     }
+    if (p.n === opts.picked) el(svg, 'circle', { class: 'dot picked', cx, cy, r: 7, 'fill-opacity': 0 });
   });
 
-  svg.addEventListener('mousemove', (e) => {
-    const box = svg.getBoundingClientRect();
-    const px = e.clientX - box.left;
+  const nearest = (e) => {
+    const px = e.clientX - svg.getBoundingClientRect().left;
     let best = 0;
     shown.forEach((p, i) => {
       if (Math.abs(x(p.n) - px) < Math.abs(x(shown[best].n) - px)) best = i;
     });
+    return best;
+  };
+  if (opts.onPick) {
+    svg.classList.add('pick');
+    svg.addEventListener('click', (e) => opts.onPick(shown[nearest(e)].n));
+  }
+  svg.addEventListener('mousemove', (e) => {
+    const best = nearest(e);
     const p = shown[best];
     cross.setAttribute('x1', x(p.n));
     cross.setAttribute('x2', x(p.n));
