@@ -76,7 +76,7 @@ if (!app.requestSingleInstanceLock()) {
     ipcMain.handle('get-state', () => state());
     ipcMain.handle('new-batch', () => {
       const b = store.batch;
-      store.startBatch(b ? b.program : null, b ? b.programHash : null);
+      store.startBatch(b ? b.program : null);
       send();
     });
     ipcMain.handle('pick-folder', async (_e, kind) => {

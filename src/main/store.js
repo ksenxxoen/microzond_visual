@@ -52,14 +52,14 @@ export class Store {
     return this.history.batches[this.history.batches.length - 1] || null;
   }
 
-  startBatch(program, programHash) {
+  startBatch(program) {
     const id = (this.batch ? this.batch.id : 0) + 1;
-    this.history.batches.push({ id, program, programHash, startedAt: Date.now(), records: [] });
+    this.history.batches.push({ id, program, startedAt: Date.now(), records: [] });
     this.saveHistory();
   }
 
   addRecord(values, time, sig) {
-    if (!this.batch) this.startBatch(null, null);
+    if (!this.batch) this.startBatch(null);
     const records = this.batch.records;
     records.push({ n: records.length + 1, t: time, values });
     this.history.lastResultSig = sig;

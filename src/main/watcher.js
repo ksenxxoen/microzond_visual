@@ -50,13 +50,14 @@ export class Watcher {
     try {
       const f = latestFile(store.dir('progDir'));
       this.errors.prog = f ? null : 'В папке программ нет файлов';
-      if (!f || f.sig === this.progSig) return false;
+      if (!f) return false;
       const text = fs.readFileSync(f.file, 'latin1');
-      const hash = crypto.createHash('sha1').update(text).digest('hex');
-      this.progSig = f.sig;
+      const sig = `${f.name}|${sha1(text)}`;
+      if (sig === this.progSig) return false;
+      this.progSig = sig;
       this.program = { name: f.name, text };
-      // Новая программа: новая партия
-      if (!store.batch || store.batch.programHash !== hash) store.startBatch(f.name, hash);
+      // Новая партия только при смене имени файла программы
+      if (!store.batch || store.batch.program !== f.name) store.startBatch(f.name);
       return true;
     } catch {
       this.errors.prog = 'Папка программ недоступна';
@@ -69,20 +70,28 @@ export class Watcher {
     try {
       const f = latestFile(store.dir('resultDir'));
       this.errors.result = f ? null : 'В папке результатов нет файлов';
-      if (!f || f.sig === store.history.lastResultSig) return false;
-      // Ждем, пока станок допишет файл: размер и время должны совпасть дважды
-      if (f.sig !== this.pendingSig) {
-        this.pendingSig = f.sig;
+      if (!f) return false;
+      // Содержимое входит в подпись: при копировании время файла не меняется
+      const text = fs.readFileSync(f.file, 'latin1');
+      const sig = `${f.sig}|${sha1(text)}`;
+      if (sig === store.history.lastResultSig) return false;
+      // Ждем, пока станок допишет файл: подпись должна совпасть дважды
+      if (sig !== this.pendingSig) {
+        this.pendingSig = sig;
         return false;
       }
       const { paramMin, paramMax } = store.config;
-      const values = parseResult(fs.readFileSync(f.file, 'latin1'), paramMin, paramMax);
+      const values = parseResult(text, paramMin, paramMax);
       if (!values) return false;
-      store.addRecord(values, Math.round(f.mtimeMs), f.sig);
+      store.addRecord(values, Date.now(), sig);
       return true;
     } catch {
       this.errors.result = 'Папка результатов недоступна';
       return false;
     }
   }
+}
+
+function sha1(text) {
+  return crypto.createHash('sha1').update(text).digest('hex');
 }
