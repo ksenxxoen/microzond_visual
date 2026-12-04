@@ -11,15 +11,15 @@ pub const NONE: [u8; 8] = [0; 8];
 const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const PREFIX: &str = "MZLIC1";
 
-// Тарифы и их возможности. Расчет карты и сравнение есть в любом тарифе.
-pub const PLANS: [(&str, &str, &[&str]); 3] = [
-    ("base", "Базовый", &[]),
-    ("standard", "Стандарт", &["model", "report"]),
-    ("pro", "Профи", &["model", "report", "history"]),
+// Тарифы: ключ, название, деталей в партии, станков, компьютеров. Ноль: без предела.
+pub const PLANS: [(&str, &str, u32, u32, u32); 3] = [
+    ("base", "Базовый", 100, 1, 1),
+    ("pro", "Pro", 1000, 10, 4),
+    ("enterprise", "Enterprise", 0, 0, 0),
 ];
 
-pub fn plan_features(plan: &str) -> Option<Vec<String>> {
-    PLANS.iter().find(|p| p.0 == plan).map(|p| p.2.iter().map(|f| f.to_string()).collect())
+pub fn plan(key: &str) -> Option<(&'static str, &'static str, u32, u32, u32)> {
+    PLANS.iter().find(|p| p.0 == key).copied()
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -28,23 +28,30 @@ pub struct License {
     pub customer: String,
     pub kind: String,
     pub plan: String,
-    pub features: Vec<String>,
+    pub max_parts: u32,
+    pub max_machines: u32,
     pub issued: u64,
     pub expires: u64,
-    pub hw: [String; 3],
+    // Компьютеры, на которых лицензия действует
+    pub hw: Vec<[String; 3]>,
 }
 
 impl License {
-    pub fn hw(&self) -> Hw {
-        let mut out = [NONE; 3];
-        for (i, s) in self.hw.iter().enumerate() {
-            if let Ok(b) = hex::decode(s) {
-                if b.len() == 8 {
-                    out[i].copy_from_slice(&b);
+    pub fn hw_list(&self) -> Vec<Hw> {
+        self.hw
+            .iter()
+            .map(|pc| {
+                let mut out = [NONE; 3];
+                for (i, s) in pc.iter().enumerate() {
+                    if let Ok(b) = hex::decode(s) {
+                        if b.len() == 8 {
+                            out[i].copy_from_slice(&b);
+                        }
+                    }
                 }
-            }
-        }
-        out
+                out
+            })
+            .collect()
     }
 }
 
@@ -150,18 +157,19 @@ mod tests {
             customer: "Завод".into(),
             kind: "trial".into(),
             plan: "pro".into(),
-            features: plan_features("pro").unwrap(),
+            max_parts: 1000,
+            max_machines: 10,
             issued: 100,
             expires: 200,
-            hw: ["0102030405060708".into(), "".into(), "0909090909090909".into()],
+            hw: vec![["0102030405060708".into(), "".into(), "0909090909090909".into()]],
         };
         let text = sign_license(&lic, &key);
         let back = verify_license(&text, &public).unwrap();
         assert_eq!(back.customer, "Завод");
-        assert_eq!(back.hw()[0], [1, 2, 3, 4, 5, 6, 7, 8]);
-        assert_eq!(back.hw()[1], NONE);
-        assert_eq!(back.features, ["model", "report", "history"]);
-        assert!(plan_features("base").unwrap().is_empty());
+        assert_eq!(back.hw_list()[0][0], [1, 2, 3, 4, 5, 6, 7, 8]);
+        assert_eq!(back.hw_list()[0][1], NONE);
+        assert_eq!(plan("base").unwrap().2, 100);
+        assert!(plan("gold").is_none());
 
         // Чужой ключ и правка содержимого не проходят
         let other = SigningKey::from_bytes(&[8; 32]).verifying_key().to_bytes();

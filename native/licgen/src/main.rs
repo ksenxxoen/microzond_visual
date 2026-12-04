@@ -1,7 +1,7 @@
 // Утилита продавца: создание ключей и выдача лицензий.
 // Файл private.key хранится только у продавца.
 use ed25519_dalek::SigningKey;
-use mz_shared::{parse_key, parse_request_code, plan_features, sign_license, License, PLANS};
+use mz_shared::{parse_key, parse_request_code, plan, sign_license, License, PLANS};
 use std::fs;
 use std::io::{self, Write};
 use std::path::PathBuf;
@@ -40,21 +40,32 @@ fn keygen() -> Result<(), String> {
     Ok(())
 }
 
-// plan: trial, base, standard или pro. Проба дает все возможности на неделю.
-fn issue(plan: &str, code: &str, customer: &str) -> Result<PathBuf, String> {
-    let kind = if plan == "trial" { "trial" } else { "full" };
-    let plan = if plan == "trial" { "pro" } else { plan };
-    let features = plan_features(plan).ok_or("Неизвестный тариф")?;
+// plan_key: trial, base, pro или enterprise. Проба: пределы Pro на неделю, один компьютер.
+// codes: коды компьютеров через запятую
+fn issue(plan_key: &str, codes: &str, customer: &str) -> Result<PathBuf, String> {
+    let kind = if plan_key == "trial" { "trial" } else { "full" };
+    let (key, title, parts, machines, pcs) = plan(if kind == "trial" { "pro" } else { plan_key }).ok_or("Неизвестный тариф")?;
+    let pcs = if kind == "trial" { 1 } else { pcs };
     let seed = fs::read_to_string(dir().join("private.key")).map_err(|_| "Нет файла private.key. Сначала создайте ключи.")?;
     let seed = parse_key(&seed).ok_or("Файл private.key поврежден")?;
-    let hw = parse_request_code(code).ok_or("Код компьютера введен с ошибкой")?;
-    let hw_hex = hw.map(hex::encode);
+
+    let mut hw = Vec::new();
+    for code in codes.split([',', ' ', ';']).filter(|c| !c.is_empty()) {
+        let pc = parse_request_code(code).ok_or(format!("Код компьютера введен с ошибкой: {code}"))?;
+        hw.push(pc.map(hex::encode));
+    }
+    if hw.is_empty() {
+        return Err("Не введен код компьютера".into());
+    }
+    if pcs != 0 && hw.len() > pcs as usize {
+        return Err(format!("Тариф {title} допускает компьютеров: {pcs}"));
+    }
 
     // Журнал: повторная проба на тот же компьютер не выдается
     let journal = dir().join("issued.csv");
     let log = fs::read_to_string(&journal).unwrap_or_default();
-    let mark = hw_hex.join("");
-    if kind == "trial" && log.lines().any(|l| l.contains(&mark) && l.contains(";trial;")) {
+    let marks: Vec<String> = hw.iter().map(|pc| pc.join("")).collect();
+    if kind == "trial" && log.lines().any(|l| l.contains(";trial;") && marks.iter().any(|m| l.contains(m))) {
         return Err("На этот компьютер пробная лицензия уже выдавалась".into());
     }
 
@@ -65,19 +76,20 @@ fn issue(plan: &str, code: &str, customer: &str) -> Result<PathBuf, String> {
         id: hex::encode(rnd),
         customer: customer.to_string(),
         kind: kind.to_string(),
-        plan: plan.to_string(),
-        features,
+        plan: key.to_string(),
+        max_parts: parts,
+        max_machines: machines,
         issued,
         expires: if kind == "trial" { issued + TRIAL_DAYS * 86400 } else { 0 },
-        hw: hw_hex,
+        hw,
     };
     let text = sign_license(&license, &SigningKey::from_bytes(&seed));
 
     let out = dir().join("licenses");
     fs::create_dir_all(&out).map_err(|e| e.to_string())?;
-    let file = out.join(format!("license_{}_{}_{}.lic", kind, plan, license.id));
+    let file = out.join(format!("license_{}_{}_{}.lic", kind, key, license.id));
     fs::write(&file, text).map_err(|e| e.to_string())?;
-    let line = format!("{};{};{};{};{};{}\n", issued, license.id, kind, plan, customer.replace(';', ","), mark);
+    let line = format!("{};{};{};{};{};{}\n", issued, license.id, kind, key, customer.replace(';', ","), marks.join(","));
     fs::write(&journal, log + &line).map_err(|e| e.to_string())?;
     Ok(file)
 }
@@ -85,12 +97,12 @@ fn issue(plan: &str, code: &str, customer: &str) -> Result<PathBuf, String> {
 fn run(args: &[String]) -> Result<(), String> {
     match args.first().map(String::as_str) {
         Some("keygen") => keygen(),
-        Some(plan @ ("trial" | "base" | "standard" | "pro")) if args.len() >= 3 => {
+        Some(plan @ ("trial" | "base" | "pro" | "enterprise")) if args.len() >= 3 => {
             let file = issue(plan, &args[1], &args[2])?;
             println!("Лицензия сохранена: {}", file.display());
             Ok(())
         }
-        _ => Err("Команды: keygen | trial|base|standard|pro <код> <клиент>".into()),
+        _ => Err("Команды: keygen | trial|base|pro|enterprise <коды через запятую> <клиент>".into()),
     }
 }
 
@@ -98,7 +110,7 @@ fn menu() {
     loop {
         println!();
         println!("1  Создать ключи (один раз)");
-        println!("2  Пробная лицензия на {TRIAL_DAYS} дней, все возможности");
+        println!("2  Пробная лицензия на {TRIAL_DAYS} дней, пределы Pro, один компьютер");
         for (i, p) in PLANS.iter().enumerate() {
             println!("{}  Лицензия {}", i + 3, p.1);
         }
@@ -112,7 +124,7 @@ fn menu() {
                     "4" => PLANS[1].0,
                     _ => PLANS[2].0,
                 };
-                let code = ask("Код компьютера");
+                let code = ask("Коды компьютеров через запятую");
                 let customer = ask("Клиент");
                 issue(plan, &code, &customer).map(|f| println!("Лицензия сохранена: {}", f.display()))
             }

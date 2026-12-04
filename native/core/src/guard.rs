@@ -18,7 +18,9 @@ pub struct Status {
     pub kind: String,
     pub customer: String,
     pub plan: String,
-    pub features: Vec<String>,
+    pub max_parts: u32,
+    pub max_machines: u32,
+    pub pcs: usize,
     pub expires: u64,
     pub days_left: u64,
     pub reason: String,
@@ -43,10 +45,13 @@ pub fn status(base: &str) -> Status {
     st
 }
 
-// Пустое имя возможности: достаточно любой действующей лицензии
-pub fn allowed(base: &str, feature: &str) -> bool {
+// Работа разрешена: лицензия действует, станок и число деталей в пределах тарифа
+pub fn allowed(base: &str, machine: u32, parts: usize) -> bool {
     let st = status(base);
-    st.valid && (feature.is_empty() || st.features.iter().any(|f| f == feature))
+    st.valid
+        && machine >= 1
+        && (st.max_machines == 0 || machine <= st.max_machines)
+        && (st.max_parts == 0 || parts <= st.max_parts as usize)
 }
 
 fn now() -> u64 {
@@ -60,7 +65,9 @@ pub fn check(base: &Path, public: &[u8; 32], now: u64) -> Status {
         kind: String::new(),
         customer: String::new(),
         plan: String::new(),
-        features: Vec::new(),
+        max_parts: 0,
+        max_machines: 0,
+        pcs: 0,
         expires: 0,
         days_left: 0,
         reason: String::new(),
@@ -77,7 +84,7 @@ pub fn check(base: &Path, public: &[u8; 32], now: u64) -> Status {
     let Some(lic) = verify_license(&text, public) else {
         return fail(st, "Файл лицензии поврежден или выдан не для этой программы");
     };
-    if !fingerprint::matches(&lic.hw(), &hw) {
+    if !lic.hw_list().iter().any(|pc| fingerprint::matches(pc, &hw)) {
         return fail(st, "Лицензия выдана для другого компьютера");
     }
     st.kind = lic.kind.clone();
@@ -100,7 +107,9 @@ pub fn check(base: &Path, public: &[u8; 32], now: u64) -> Status {
         st.days_left = (lic.expires - now).div_ceil(DAY);
     }
     st.plan = lic.plan.clone();
-    st.features = lic.features.clone();
+    st.max_parts = lic.max_parts;
+    st.max_machines = lic.max_machines;
+    st.pcs = lic.hw.len();
     st.valid = true;
     st
 }
@@ -225,16 +234,17 @@ mod tests {
         (dir, key, public)
     }
 
-    fn license(kind: &str, issued: u64, expires: u64, hw: Hw) -> License {
+    fn license(kind: &str, issued: u64, expires: u64, hw: Vec<Hw>) -> License {
         License {
             id: "t1".into(),
             customer: "Тест".into(),
             kind: kind.into(),
-            plan: "standard".into(),
-            features: vec!["model".into(), "report".into()],
+            plan: "pro".into(),
+            max_parts: 1000,
+            max_machines: 10,
             issued,
             expires,
-            hw: hw.map(hex::encode),
+            hw: hw.into_iter().map(|pc| pc.map(hex::encode)).collect(),
         }
     }
 
@@ -251,18 +261,19 @@ mod tests {
         assert!(check(&dir, &public, t0).reason.starts_with("Файл лицензии поврежден"));
 
         let other: Hw = [[1; 8], [2; 8], [3; 8]];
-        std::fs::write(&file, sign_license(&license("full", t0, 0, other), &key)).unwrap();
+        std::fs::write(&file, sign_license(&license("full", t0, 0, vec![other]), &key)).unwrap();
         assert_eq!(check(&dir, &public, t0).reason, "Лицензия выдана для другого компьютера");
 
-        std::fs::write(&file, sign_license(&license("full", t0, 0, hw), &key)).unwrap();
+        std::fs::write(&file, sign_license(&license("full", t0, 0, vec![other, hw]), &key)).unwrap();
         let st = check(&dir, &public, t0);
         assert!(st.valid && st.kind == "full" && st.customer == "Тест");
-        assert_eq!(st.features, ["model", "report"]);
+        // Лицензия на два компьютера, этот второй в списке
+        assert_eq!((st.pcs, st.max_parts, st.max_machines), (2, 1000, 10));
         // Чужой открытый ключ лицензию не принимает
         assert!(!check(&dir, &[9; 32], t0).valid);
 
         // Проба: идет, заканчивается, перевод часов назад ловится
-        std::fs::write(&file, sign_license(&license("trial", t0, t0 + 7 * DAY, hw), &key)).unwrap();
+        std::fs::write(&file, sign_license(&license("trial", t0, t0 + 7 * DAY, vec![hw]), &key)).unwrap();
         let st = check(&dir, &public, t0 + 10);
         assert!(st.valid && st.days_left == 7);
         assert_eq!(check(&dir, &public, t0 + 6 * DAY).days_left, 1);

@@ -16,18 +16,18 @@ export class Core {
     native.licenseRefresh();
   }
 
-  // Модель детали. null: нет лицензии или возможности тарифа.
-  model(text) {
+  // Модель детали. machine: номер станка по порядку. null: тариф не позволяет.
+  model(machine, text) {
     try {
-      return JSON.parse(native.buildModel(this.baseDir, text));
+      return JSON.parse(native.buildModel(this.baseDir, machine, text));
     } catch {
       return null;
     }
   }
 
-  chart(values) {
+  chart(machine, values) {
     try {
-      return JSON.parse(native.chartStats(this.baseDir, values));
+      return JSON.parse(native.chartStats(this.baseDir, machine, values));
     } catch {
       return null;
     }

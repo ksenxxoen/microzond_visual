@@ -22,7 +22,9 @@ pub fn license_status(base: String) -> String {
         "kind": s.kind,
         "customer": s.customer,
         "plan": s.plan,
-        "features": s.features,
+        "maxParts": s.max_parts,
+        "maxMachines": s.max_machines,
+        "pcs": s.pcs,
         "expires": s.expires,
         "daysLeft": s.days_left,
         "reason": s.reason,
@@ -36,10 +38,10 @@ pub fn license_refresh() {
     guard::refresh();
 }
 
-// Модель детали по тексту программы
+// Модель детали по тексту программы. machine: номер станка по порядку с 1.
 #[napi]
-pub fn build_model(base: String, text: String) -> Result<String> {
-    if !guard::allowed(&base, "model") {
+pub fn build_model(base: String, machine: u32, text: String) -> Result<String> {
+    if !guard::allowed(&base, machine, 0) {
         return Err(denied());
     }
     let program = gcode::parse(&text);
@@ -58,8 +60,8 @@ pub fn build_model(base: String, text: String) -> Result<String> {
 
 // Карта Шухарта по ряду значений
 #[napi]
-pub fn chart_stats(base: String, values: Vec<f64>) -> Result<String> {
-    if !guard::allowed(&base, "") {
+pub fn chart_stats(base: String, machine: u32, values: Vec<f64>) -> Result<String> {
+    if !guard::allowed(&base, machine, values.len()) {
         return Err(denied());
     }
     let out = match spc::chart(&values) {

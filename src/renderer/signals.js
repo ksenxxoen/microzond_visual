@@ -9,4 +9,4 @@ export const SIGNAL_TEXT = {
 
 export const isBad = (signal) => signal === 'limit' || signal === 'high' || signal === 'low';
 
-export const PLAN_TEXT = { base: 'Базовый', standard: 'Стандарт', pro: 'Профи' };
+export const PLAN_TEXT = { base: 'Базовый', pro: 'Pro', enterprise: 'Enterprise' };

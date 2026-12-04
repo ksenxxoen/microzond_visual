@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Core } from './core.js';
-import { Store } from './store.js';
+import { Config, Store } from './store.js';
 import { Watcher } from './watcher.js';
 
 const root = path.resolve(import.meta.dirname, '..', '..');
@@ -19,27 +19,63 @@ protocol.registerSchemesAsPrivileged([
 ]);
 
 let win = null;
-let store = null;
-let watcher = null;
+let config = null;
 let core = null;
+// Станки: настройки, история и слежение за папками
+let units = [];
 
 const models = new Map();
 const charts = new Map();
 
-function modelFor(text) {
+function syncUnits() {
+  const old = new Map(units.map((u) => [u.machine.id, u]));
+  units = config.machines.map((machine, i) => {
+    const unit = old.get(machine.id) || { store: new Store(baseDir, machine.id) };
+    unit.machine = machine;
+    unit.index = i + 1;
+    unit.watcher ||= new Watcher(unit.store, {
+      progDir: () => config.dir(unit.machine, 'progDir'),
+      resultDir: () => config.dir(unit.machine, 'resultDir'),
+      paramMin: config.data.paramMin,
+      paramMax: config.data.paramMax,
+      maxParts: () => core.license().maxParts,
+      isActive: () => !locked(unit),
+    });
+    return unit;
+  });
+}
+
+// Станок вне лицензии или сверх предела тарифа не работает
+function locked(unit) {
+  const lic = core.license();
+  return !lic.valid || (lic.maxMachines !== 0 && unit.index > lic.maxMachines);
+}
+
+function unitById(id) {
+  return units.find((u) => u.machine.id === id) || units[0];
+}
+
+function tick() {
+  let changed = false;
+  for (const unit of units) changed = unit.watcher.tick() || changed;
+  if (changed) send();
+}
+
+function modelFor(unit, text) {
   if (!text) return null;
-  const key = crypto.createHash('sha1').update(text).digest('hex');
+  const key = unit.index + crypto.createHash('sha1').update(text).digest('hex');
   if (!models.has(key)) {
-    const model = core.model(text);
+    const model = core.model(unit.index, text);
     if (!model) return null;
+    if (models.size > 300) models.clear();
     models.set(key, model);
   }
   return models.get(key);
 }
 
 // Карты по всем параметрам партии. Выход за допуск считается сигналом.
-function chartsFor(batch) {
-  const key = `${batch.id}:${batch.records.length}`;
+function chartsFor(unit, batch) {
+  const key = `${unit.machine.id}:${batch.id}:${batch.records.length}`;
   if (charts.has(key)) return charts.get(key);
   const series = {};
   for (const rec of batch.records) {
@@ -51,9 +87,9 @@ function chartsFor(batch) {
   }
   const out = {};
   for (const id of Object.keys(series)) {
-    const stat = core.chart(series[id].values);
+    const stat = core.chart(unit.index, series[id].values);
     if (!stat) return {};
-    const spec = store.config.params[id] || {};
+    const spec = config.data.params[id] || {};
     stat.signals = stat.signals.map((s, i) => {
       const v = series[id].values[i];
       if (spec.usl !== undefined && v > spec.usl) return 'high';
@@ -63,62 +99,81 @@ function chartsFor(batch) {
     stat.parts = series[id].parts;
     out[id] = stat;
   }
-  if (charts.size > 200) charts.clear();
+  if (charts.size > 300) charts.clear();
   charts.set(key, out);
   return out;
 }
 
-function alarmCount(stats) {
+// Номера деталей партии, у которых есть сигнал
+function alarmParts(stats) {
   const parts = new Set();
   for (const stat of Object.values(stats)) {
     stat.signals.forEach((s, i) => s && parts.add(stat.parts[i]));
   }
-  return parts.size;
+  return parts;
 }
 
-function batchDetail(id) {
-  const batch = store.batchById(id) || store.batch;
-  if (!batch || !core.license().valid) return null;
+function batchDetail(machineId, id) {
+  const unit = unitById(machineId);
+  const batch = unit.store.batchById(id) || unit.store.batch;
+  if (!batch || locked(unit)) return null;
   return {
     id: batch.id,
+    machine: unit.machine.name,
     program: batch.program,
     startedAt: batch.startedAt,
-    current: batch === store.batch,
+    current: batch === unit.store.batch,
     records: batch.records,
-    charts: chartsFor(batch),
-    model: modelFor(store.loadProgram(batch.id)),
+    charts: chartsFor(unit, batch),
+    model: modelFor(unit, unit.store.loadProgram(batch.id)),
   };
 }
 
+// Партии всех станков для общего списка
 function batchList() {
-  const lic = core.license();
-  if (!lic.valid || !lic.features.includes('history')) return [];
-  return store.history.batches
-    .filter((b) => b.records.length || b === store.batch)
-    .map((b) => ({
-      id: b.id,
-      program: b.program,
-      startedAt: b.startedAt,
-      lastAt: b.records.length ? b.records[b.records.length - 1].t : null,
-      count: b.records.length,
-      alarms: alarmCount(chartsFor(b)),
-      current: b === store.batch,
-      model: modelFor(store.loadProgram(b.id)),
-    }))
-    .reverse();
+  return units
+    .filter((unit) => !locked(unit))
+    .flatMap((unit) => {
+      const { store } = unit;
+      return store.history.batches
+        .filter((b) => b.records.length || b === store.batch)
+        .map((b) => ({
+          id: b.id,
+          machineId: unit.machine.id,
+          machine: unit.machine.name,
+          program: b.program,
+          startedAt: b.startedAt,
+          lastAt: b.records.length ? b.records[b.records.length - 1].t : null,
+          count: b.records.length,
+          alarms: alarmParts(chartsFor(unit, b)).size,
+          current: b === store.batch,
+          model: modelFor(unit, store.loadProgram(b.id)),
+        }));
+    });
 }
 
 function state() {
   return {
     license: core.license(),
-    config: {
-      baseDir,
-      progDir: store.dir('progDir'),
-      resultDir: store.dir('resultDir'),
-      params: store.config.params,
-    },
-    currentId: store.batch ? store.batch.id : null,
-    errors: watcher.errors,
+    config: { baseDir, params: config.data.params },
+    machines: units.map((unit) => {
+      const batch = unit.store.batch;
+      const off = locked(unit);
+      const last = batch && batch.records.length ? batch.records[batch.records.length - 1].n : null;
+      return {
+        id: unit.machine.id,
+        name: unit.machine.name,
+        progDir: config.dir(unit.machine, 'progDir'),
+        resultDir: config.dir(unit.machine, 'resultDir'),
+        locked: off,
+        currentId: batch ? batch.id : null,
+        count: batch ? batch.records.length : 0,
+        // Сигнал на последней детали текущей партии
+        alarm: !off && last !== null && alarmParts(chartsFor(unit, batch)).has(last),
+        errors: unit.watcher.errors,
+        notice: unit.watcher.notice,
+      };
+    }),
   };
 }
 
@@ -128,7 +183,7 @@ function send() {
 
 // Отчет: страница печатается в PDF в скрытом окне
 async function saveReport(html, name) {
-  if (!core.license().features.includes('report')) return null;
+  if (!core.license().valid) return null;
   const res = await dialog.showSaveDialog(win, {
     defaultPath: path.join(baseDir, name),
     filters: [{ name: 'PDF', extensions: ['pdf'] }],
@@ -162,7 +217,7 @@ async function installLicense() {
   if (res.canceled) return;
   fs.copyFileSync(res.filePaths[0], path.join(baseDir, 'license.lic'));
   core.refresh();
-  watcher.tick();
+  tick();
   send();
 }
 
@@ -210,40 +265,64 @@ if (!app.requestSingleInstanceLock()) {
     });
 
     fs.mkdirSync(baseDir, { recursive: true });
-    store = new Store(baseDir);
+    config = new Config(baseDir);
     core = new Core(baseDir);
-    watcher = new Watcher(store, send, () => core.license().valid);
+    syncUnits();
 
     ipcMain.handle('get-state', () => state());
-    ipcMain.handle('get-batch', (_e, id) => batchDetail(id));
+    ipcMain.handle('get-batch', (_e, machineId, id) => batchDetail(machineId, id));
     ipcMain.handle('get-batches', () => batchList());
-    ipcMain.handle('new-batch', () => {
-      if (!core.license().valid) return;
-      const b = store.batch;
-      store.startBatch(b ? b.program : null);
-      if (watcher.program) store.saveProgram(store.batch.id, watcher.program.text);
+    ipcMain.handle('new-batch', (_e, machineId) => {
+      const unit = unitById(machineId);
+      if (locked(unit)) return;
+      const b = unit.store.batch;
+      unit.store.startBatch(b ? b.program : null);
+      if (unit.watcher.program) unit.store.saveProgram(unit.store.batch.id, unit.watcher.program.text);
+      tick();
       send();
     });
     ipcMain.handle('save-report', (_e, html, name) => saveReport(html, name));
     ipcMain.handle('install-license', () => installLicense());
     ipcMain.handle('copy-code', () => clipboard.writeText(core.license().code));
     ipcMain.handle('save-code', () => saveCode());
-    ipcMain.handle('pick-folder', async (_e, kind) => {
+
+    ipcMain.handle('add-machine', () => {
+      const max = core.license().maxMachines;
+      if (max !== 0 && config.machines.length >= max) return false;
+      config.addMachine();
+      syncUnits();
+      send();
+      return true;
+    });
+    ipcMain.handle('remove-machine', (_e, id) => {
+      config.removeMachine(id);
+      syncUnits();
+      send();
+    });
+    ipcMain.handle('rename-machine', (_e, id, name) => {
+      const unit = unitById(id);
+      unit.machine.name = String(name).trim().slice(0, 40) || unit.machine.name;
+      config.save();
+      send();
+    });
+    ipcMain.handle('pick-folder', async (_e, id, kind) => {
+      const unit = unitById(id);
       const key = kind === 'prog' ? 'progDir' : 'resultDir';
       const res = await dialog.showOpenDialog(win, {
-        defaultPath: store.dir(key),
+        defaultPath: config.dir(unit.machine, key),
         properties: ['openDirectory'],
       });
       if (res.canceled) return;
-      store.config[key] = res.filePaths[0];
-      store.saveConfig();
-      watcher.reset();
-      watcher.tick();
+      unit.machine[key] = res.filePaths[0];
+      config.save();
+      unit.watcher.reset();
+      tick();
       send();
     });
 
     createWindow();
-    watcher.start();
+    tick();
+    setInterval(tick, config.data.pollMs);
   });
   app.on('window-all-closed', () => app.quit());
 }

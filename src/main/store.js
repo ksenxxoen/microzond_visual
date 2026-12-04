@@ -1,15 +1,8 @@
-// Настройки и история измерений в файлах JSON в рабочей папке.
+// Настройки программы и история измерений по станкам в файлах JSON.
 import fs from 'node:fs';
 import path from 'node:path';
 
-const DEFAULTS = {
-  progDir: 'Prog',
-  resultDir: 'result',
-  paramMin: 500,
-  paramMax: 650,
-  pollMs: 1000,
-  params: {},
-};
+const DEFAULTS = { paramMin: 500, paramMax: 650, pollMs: 1000, params: {}, machines: [] };
 
 function readJson(file, fallback) {
   try {
@@ -26,23 +19,69 @@ function writeJson(file, data) {
   fs.renameSync(tmp, file);
 }
 
-export class Store {
+export class Config {
   constructor(baseDir) {
     this.baseDir = baseDir;
-    this.configFile = path.join(baseDir, 'config.json');
-    this.historyFile = path.join(baseDir, 'data', 'history.json');
-    this.config = { ...DEFAULTS, ...readJson(this.configFile, {}) };
+    this.file = path.join(baseDir, 'config.json');
+    const saved = readJson(this.file, {});
+    this.data = { ...DEFAULTS, ...saved };
+    // Старый формат: одна пара папок без списка станков
+    if (!this.data.machines.length) {
+      this.data.machines = [
+        { id: 1, name: 'Станок 1', progDir: saved.progDir || 'Prog', resultDir: saved.resultDir || 'result' },
+      ];
+    }
+    delete this.data.progDir;
+    delete this.data.resultDir;
+    this.save();
+    this.makeDirs();
+  }
+
+  get machines() {
+    return this.data.machines;
+  }
+
+  dir(machine, key) {
+    return path.resolve(this.baseDir, machine[key]);
+  }
+
+  makeDirs() {
+    for (const m of this.machines) {
+      for (const key of ['progDir', 'resultDir']) {
+        try {
+          fs.mkdirSync(this.dir(m, key), { recursive: true });
+        } catch {
+          // Папка на отключенном диске: станок покажет ошибку
+        }
+      }
+    }
+  }
+
+  save() {
+    writeJson(this.file, this.data);
+  }
+
+  addMachine() {
+    const id = Math.max(0, ...this.machines.map((m) => m.id)) + 1;
+    const name = `Станок ${id}`;
+    this.machines.push({ id, name, progDir: path.join(name, 'Prog'), resultDir: path.join(name, 'result') });
+    this.save();
+    this.makeDirs();
+  }
+
+  removeMachine(id) {
+    if (this.machines.length < 2) return;
+    this.data.machines = this.machines.filter((m) => m.id !== id);
+    this.save();
+  }
+}
+
+// История одного станка. Данные первого станка лежат в data, остальных в data/mN.
+export class Store {
+  constructor(baseDir, machineId = 1) {
+    this.dataDir = machineId === 1 ? path.join(baseDir, 'data') : path.join(baseDir, 'data', `m${machineId}`);
+    this.historyFile = path.join(this.dataDir, 'history.json');
     this.history = readJson(this.historyFile, { lastResultSig: null, batches: [] });
-    if (!fs.existsSync(this.configFile)) this.saveConfig();
-    for (const key of ['progDir', 'resultDir']) fs.mkdirSync(this.dir(key), { recursive: true });
-  }
-
-  dir(key) {
-    return path.resolve(this.baseDir, this.config[key]);
-  }
-
-  saveConfig() {
-    writeJson(this.configFile, this.config);
   }
 
   saveHistory() {
@@ -73,7 +112,7 @@ export class Store {
 
   // Текст программы хранится по партиям, чтобы строить модель в истории
   programFile(id) {
-    return path.join(this.baseDir, 'data', 'programs', `${id}.txt`);
+    return path.join(this.dataDir, 'programs', `${id}.txt`);
   }
 
   saveProgram(id, text) {

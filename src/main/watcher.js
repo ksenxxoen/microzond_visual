@@ -1,4 +1,5 @@
-// Опрос папок Prog и result. Опрос надежнее событий на сетевых дисках.
+// Опрос папок программ и результатов одного станка.
+// Опрос надежнее событий на сетевых дисках.
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -19,15 +20,20 @@ function latestFile(dir) {
   return best;
 }
 
+function sha1(text) {
+  return crypto.createHash('sha1').update(text).digest('hex');
+}
+
+// opts: progDir(), resultDir() пути папок; paramMin, paramMax диапазон параметров;
+// maxParts() предел деталей в партии, 0 без предела; isActive() работа разрешена
 export class Watcher {
-  // isActive: работа разрешена лицензией
-  constructor(store, onChange, isActive = () => true) {
+  constructor(store, opts) {
     this.store = store;
-    this.onChange = onChange;
-    this.isActive = isActive;
-    this.active = null;
+    this.opts = { paramMin: 500, paramMax: 650, maxParts: () => 0, isActive: () => true, ...opts };
     this.program = null;
     this.errors = { prog: null, result: null };
+    this.notice = null;
+    this.active = null;
     this.reset();
   }
 
@@ -36,29 +42,22 @@ export class Watcher {
     this.pendingSig = null;
   }
 
-  start() {
-    this.tick();
-    this.timer = setInterval(() => this.tick(), this.store.config.pollMs);
-  }
-
+  // Возвращает true, если данные или состояние изменились
   tick() {
-    const active = this.isActive();
+    const active = this.opts.isActive();
     const switched = active !== this.active;
     this.active = active;
-    if (!active) {
-      if (switched) this.onChange();
-      return;
-    }
-    const before = JSON.stringify(this.errors);
+    if (!active) return switched;
+    const before = JSON.stringify([this.errors, this.notice]);
     let changed = this.checkProgram() || switched;
     changed = this.checkResult() || changed;
-    if (changed || before !== JSON.stringify(this.errors)) this.onChange();
+    return changed || before !== JSON.stringify([this.errors, this.notice]);
   }
 
   checkProgram() {
     const { store } = this;
     try {
-      const f = latestFile(store.dir('progDir'));
+      const f = latestFile(this.opts.progDir());
       this.errors.prog = f ? null : 'В папке программ нет файлов';
       if (!f) return false;
       const text = fs.readFileSync(f.file, 'latin1');
@@ -78,8 +77,11 @@ export class Watcher {
 
   checkResult() {
     const { store } = this;
+    const max = this.opts.maxParts();
+    const full = Boolean(max && store.batch && store.batch.records.length >= max);
+    this.notice = full ? `Предел тарифа: ${max} деталей в партии. Начните новую партию.` : null;
     try {
-      const f = latestFile(store.dir('resultDir'));
+      const f = latestFile(this.opts.resultDir());
       this.errors.result = f ? null : 'В папке результатов нет файлов';
       if (!f) return false;
       // Содержимое входит в подпись: при копировании время файла не меняется
@@ -91,9 +93,14 @@ export class Watcher {
         this.pendingSig = sig;
         return false;
       }
-      const { paramMin, paramMax } = store.config;
-      const values = parseResult(text, paramMin, paramMax);
+      const values = parseResult(text, this.opts.paramMin, this.opts.paramMax);
       if (!values) return false;
+      // Партия заполнена: измерение пропускается
+      if (full) {
+        store.history.lastResultSig = sig;
+        store.saveHistory();
+        return false;
+      }
       store.addRecord(values, Date.now(), sig);
       return true;
     } catch {
@@ -101,8 +108,4 @@ export class Watcher {
       return false;
     }
   }
-}
-
-function sha1(text) {
-  return crypto.createHash('sha1').update(text).digest('hex');
 }

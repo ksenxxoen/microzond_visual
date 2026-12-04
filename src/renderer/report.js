@@ -42,7 +42,8 @@ const date = (t) => new Date(t).toLocaleString('ru-RU');
 export function reportName(b) {
   const prog = (b.program || 'detal').replace(/\.[^.]*$/, '').replace(/[^\wа-яА-Я-]+/g, '_');
   const day = new Date().toISOString().slice(0, 10);
-  return `Отчет_${prog}_партия${b.id}_${day}.pdf`;
+  const machine = b.machine.replace(/[^\wа-яА-Я-]+/g, '_');
+  return `Отчет_${machine}_${prog}_партия${b.id}_${day}.pdf`;
 }
 
 // Карта рисуется в скрытом блоке, в отчет идет готовый SVG
@@ -115,6 +116,7 @@ export function buildReport(b, params, series) {
   return `<!doctype html><html lang="ru"><head><meta charset="utf-8"><style>${STYLE}</style></head><body>
     <h1>Отчет по контролю качества</h1>
     <div class="meta">
+      Станок <b>${b.machine}</b>.
       Программа <b>${b.program || 'нет'}</b>.
       Партия <b>${b.id}</b>, начата ${date(b.startedAt)}.
       Деталей <b>${b.records.length}</b>.

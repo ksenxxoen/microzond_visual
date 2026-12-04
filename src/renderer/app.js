@@ -6,20 +6,20 @@ import { SIGNAL_TEXT, PLAN_TEXT, isBad } from './signals.js';
 const $ = (id) => document.getElementById(id);
 const api = window.api;
 const date = (t) => new Date(t).toLocaleString('ru-RU');
+// До этого числа станки показаны кнопками, больше: выпадающий список
+const SWITCH_BUTTONS = 5;
 
 let app = null;
 let detail = null;
 let list = [];
 let view = 'main';
+let machineId = Number(localStorage.getItem('machine')) || null;
 // Просматриваемая партия и деталь. null: текущая партия и последняя деталь.
 let viewedId = null;
 let partN = null;
 let selected = null;
 let modelKey = null;
-let licenseOpen = false;
 let model = null;
-
-const has = (feature) => app.license.features.includes(feature);
 
 function stat(label, value) {
   return `<span>${label} <b>${value}</b></span>`;
@@ -27,6 +27,12 @@ function stat(label, value) {
 
 function empty(host, text) {
   host.innerHTML = `<div class="empty">${text}</div>`;
+}
+
+const limit = (n) => (n === 0 ? 'без предела' : n);
+
+function machine() {
+  return app.machines.find((m) => m.id === machineId) || app.machines[0];
 }
 
 // Ряды значений по каждому параметру партии
@@ -59,26 +65,45 @@ function pick(n) {
   render();
 }
 
-function renderLicense() {
-  const lic = app.license;
-  const show = !lic.valid || licenseOpen;
-  $('license').hidden = !show;
-  if (!show) return;
-  $('lic-title').textContent = lic.valid ? 'Лицензия' : 'Требуется лицензия';
-  $('lic-reason').textContent = lic.valid ? licenseText() : lic.reason;
-  $('lic-code').textContent = lic.code;
-  $('lic-close').hidden = !lic.valid;
-}
-
 function licenseText() {
   const lic = app.license;
-  if (!lic.valid) return '';
   const plan = PLAN_TEXT[lic.plan] || lic.plan;
-  if (lic.kind === 'trial') return `Пробная версия, осталось дней: ${lic.daysLeft}`;
-  return `Тариф ${plan}${lic.customer ? ', ' + lic.customer : ''}`;
+  const kind = lic.kind === 'trial' ? `Пробная версия, осталось дней: ${lic.daysLeft}` : `Тариф ${plan}`;
+  return `${kind}. Клиент: ${lic.customer || 'не указан'}.<br>
+    Деталей в партии: ${limit(lic.maxParts)}. Станков: ${limit(lic.maxMachines)}. Компьютеров в лицензии: ${lic.pcs}.`;
+}
+
+function renderLicense() {
+  const lic = app.license;
+  $('license').hidden = lic.valid;
+  $('lic-reason').textContent = lic.reason;
+  $('lic-code').textContent = lic.code;
+}
+
+function renderSwitcher() {
+  const host = $('machines');
+  const active = machine();
+  const dot = (m) => `<span class="status ${m.alarm ? 'bad' : ''}">${m.locked ? '' : '<i></i>'}${m.name}</span>`;
+  if (app.machines.length === 1) {
+    host.innerHTML = '';
+  } else if (app.machines.length <= SWITCH_BUTTONS) {
+    host.innerHTML = app.machines
+      .map((m) => `<button data-id="${m.id}" class="${m.id === active.id ? 'on' : ''}">${dot(m)}</button>`)
+      .join('');
+  } else {
+    const options = app.machines.map((m) => {
+      const mark = m.locked ? ' (вне тарифа)' : m.alarm ? ' (сигнал)' : '';
+      return `<option value="${m.id}" ${m.id === active.id ? 'selected' : ''}>${m.name}${mark}</option>`;
+    });
+    host.innerHTML = `<select>${options.join('')}</select>`;
+  }
+  for (const b of host.querySelectorAll('button')) b.addEventListener('click', () => setMachine(Number(b.dataset.id)));
+  const sel = host.querySelector('select');
+  if (sel) sel.addEventListener('change', () => setMachine(Number(sel.value)));
 }
 
 function renderHeader() {
+  const m = machine();
   $('program').textContent = detail && detail.program ? detail.program : 'нет';
   $('batch').textContent = detail ? detail.id : 'нет';
   $('batch').title = detail ? `Начата ${date(detail.startedAt)}` : '';
@@ -86,8 +111,14 @@ function renderHeader() {
   $('archive').hidden = !detail || detail.current;
   $('btn-current').hidden = !detail || detail.current;
   $('btn-list').classList.toggle('on', view === 'list');
+  $('btn-settings').classList.toggle('on', view === 'settings');
   const lic = app.license;
   $('lic-info').textContent = lic.kind === 'trial' ? `Проба, дней: ${lic.daysLeft}` : '';
+  const notice = m.locked ? 'Станок вне тарифа' : m.notice;
+  $('notice').hidden = !notice;
+  $('notice').textContent = notice || '';
+  $('notice').title = notice || '';
+  renderSwitcher();
 }
 
 function statusOf(signal) {
@@ -98,10 +129,13 @@ function statusOf(signal) {
 function renderTable() {
   const host = $('table');
   const recs = records();
-  $('nav').hidden = !has('history') || recs.length < 2;
+  const m = machine();
+  $('nav').hidden = recs.length < 2;
   if (!recs.length) {
     $('table-stats').innerHTML = '';
-    empty(host, app.errors.result || `Нет измерений. Ожидание файла в папке<br>${app.config.resultDir}`);
+    let msg = m.errors.result || `Нет измерений. Ожидание файла в папке<br>${m.resultDir}`;
+    if (m.locked) msg = 'Станок не входит в тариф. Число станков указано в настройках, раздел Лицензия.';
+    empty(host, msg);
     return;
   }
   const { at, rec, prev } = currentPart();
@@ -163,10 +197,7 @@ function renderChart(series) {
     stat('Среднее', fmt(c.mean)) +
     (c.sigma === null ? '' : stat('Сигма', c.sigma.toFixed(4))) +
     (c.n < 20 ? '<span>Границы предварительные, мало данных</span>' : '');
-  drawChart(host, points, c, spec, {
-    picked: currentPart().rec.n,
-    onPick: has('history') ? pick : null,
-  });
+  drawChart(host, points, c, spec, { picked: currentPart().rec.n, onPick: pick });
 }
 
 function renderModel() {
@@ -176,7 +207,8 @@ function renderModel() {
     return;
   }
   const m = detail ? detail.model : null;
-  const key = m && m.profile ? JSON.stringify(m.profile) : String(m && m.name) + has('model') + app.errors.prog;
+  const mach = machine();
+  const key = m && m.profile ? JSON.stringify(m.profile) : `${mach.id}|${m && m.name}|${mach.errors.prog}`;
   if (key === modelKey) return;
   modelKey = key;
   for (const n of host.querySelectorAll('.empty, .note')) n.remove();
@@ -184,9 +216,7 @@ function renderModel() {
   host.querySelector('canvas').style.visibility = ok ? 'visible' : 'hidden';
   if (!ok) {
     $('model-stats').innerHTML = '';
-    let msg = app.errors.prog || 'Нет программы';
-    if (!has('model')) msg = '3D-модель доступна в тарифах Стандарт и Профи';
-    else if (m) msg = 'В программе нет рабочих ходов';
+    const msg = m ? 'В программе нет рабочих ходов' : mach.errors.prog || 'Нет программы';
     host.insertAdjacentHTML('beforeend', `<div class="empty">${msg}</div>`);
     return;
   }
@@ -198,18 +228,35 @@ function renderModel() {
   model.setProfile(m.profile, m.length);
 }
 
+// Название детали: заголовок программы, иначе имя файла
+function partName(b) {
+  return (b.model && b.model.name) || b.program || '';
+}
+
+function sortedList() {
+  const byDate = (a, b) => b.startedAt - a.startedAt;
+  const text = (a, b) => a.localeCompare(b, 'ru', { numeric: true });
+  const sort = $('list-sort').value;
+  return [...list].sort((a, b) => {
+    if (sort === 'machine') return text(a.machine, b.machine) || byDate(a, b);
+    if (sort === 'part') return text(partName(a), partName(b)) || byDate(a, b);
+    return byDate(a, b);
+  });
+}
+
 function renderList() {
-  const cards = list.map((b) => {
+  const cards = sortedList().map((b) => {
     const m = b.model;
-    const img = m && m.profile ? thumbnail(`${b.id}:${m.profile.length}:${m.length}`, m.profile, m.length) : null;
+    const img = m && m.profile ? thumbnail(`${JSON.stringify(m.profile).length}:${m.length}:${m.maxDia}`, m.profile, m.length) : null;
     const cls = b.alarms ? 'bad' : '';
-    return `<div class="card ${b.current ? 'current' : ''}" data-id="${b.id}">
+    return `<div class="card ${b.current ? 'current' : ''}" data-machine="${b.machineId}" data-id="${b.id}">
       <div class="thumb">${img ? `<img src="${img}" alt="">` : 'Нет модели'}</div>
       <div class="info">
         <div class="title">Партия ${b.id}${b.current ? '<span class="tag">Текущая</span>' : ''}</div>
-        <div class="row"><span>Программа</span><b>${b.program || 'нет'}</b></div>
+        <div class="row"><span>Станок</span><b>${b.machine}</b></div>
+        <div class="row"><span>Деталь</span><b title="${partName(b)}">${partName(b) || 'нет'}</b></div>
         <div class="row"><span>Начата</span><b>${date(b.startedAt)}</b></div>
-        <div class="row"><span>Последняя деталь</span><b>${b.lastAt ? date(b.lastAt) : 'нет'}</b></div>
+        <div class="row"><span>Измерено</span><b>${b.lastAt ? date(b.lastAt) : 'нет'}</b></div>
         <div class="row"><span>Деталей</span><b>${b.count}</b></div>
         <div class="row"><span>Деталей с сигналами</span><b><span class="status ${cls}"><i></i>${b.alarms}</span></b></div>
       </div>
@@ -217,7 +264,38 @@ function renderList() {
   });
   $('cards').innerHTML = cards.join('') || '<div class="label">Партий пока нет</div>';
   for (const card of $('cards').querySelectorAll('.card')) {
-    card.addEventListener('click', () => open(Number(card.dataset.id)));
+    card.addEventListener('click', () => open(Number(card.dataset.machine), Number(card.dataset.id)));
+  }
+}
+
+function renderSettings() {
+  const lic = app.license;
+  $('set-license').innerHTML = licenseText();
+  $('set-code').textContent = lic.code;
+  $('machine-limit').textContent = `Тариф позволяет станков: ${limit(lic.maxMachines)}`;
+  // Поле имени не перерисовываем, пока в нем печатают
+  const host = $('machine-rows');
+  if (host.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') return;
+  host.innerHTML = app.machines
+    .map(
+      (m) => `<div class="machine ${m.locked ? 'locked' : ''}" data-id="${m.id}">
+        <input type="text" value="${m.name.replace(/"/g, '&quot;')}" maxlength="40">
+        <div class="path"><small>Папка программ</small><b title="${m.progDir}">${m.progDir}</b></div>
+        <button data-act="prog">Выбрать</button>
+        <div class="path"><small>Папка результатов</small><b title="${m.resultDir}">${m.resultDir}</b></div>
+        <button data-act="result">Выбрать</button>
+        <button data-act="remove" ${app.machines.length < 2 ? 'disabled' : ''}>Удалить</button>
+      </div>`,
+    )
+    .join('');
+  for (const row of host.querySelectorAll('.machine')) {
+    const id = Number(row.dataset.id);
+    row.querySelector('input').addEventListener('change', (e) => api.renameMachine(id, e.target.value));
+    row.querySelector('[data-act="prog"]').addEventListener('click', () => api.pickFolder(id, 'prog'));
+    row.querySelector('[data-act="result"]').addEventListener('click', () => api.pickFolder(id, 'result'));
+    row.querySelector('[data-act="remove"]').addEventListener('click', () => {
+      if (confirm('Удалить станок из списка? Накопленные данные останутся на диске.')) api.removeMachine(id);
+    });
   }
 }
 
@@ -229,10 +307,10 @@ function render() {
   renderHeader();
   $('page-main').hidden = view !== 'main';
   $('page-list').hidden = view !== 'list';
-  if (view === 'list') {
-    renderList();
-    return;
-  }
+  $('page-settings').hidden = view !== 'settings';
+  if (view === 'list') renderList();
+  if (view === 'settings') renderSettings();
+  if (view !== 'main') return;
   renderTable();
   renderChart(series);
   renderModel();
@@ -240,17 +318,36 @@ function render() {
 
 async function load() {
   if (app.license.valid) {
-    detail = await api.getBatch(viewedId === null ? app.currentId : viewedId);
+    const m = machine();
+    machineId = m.id;
+    detail = await api.getBatch(m.id, viewedId === null ? m.currentId : viewedId);
     if (detail && detail.current) viewedId = null;
     if (view === 'list') list = await api.getBatches();
   }
   render();
 }
 
-function open(id) {
-  viewedId = id === app.currentId ? null : id;
+function setMachine(id) {
+  machineId = id;
+  localStorage.setItem('machine', id);
+  viewedId = null;
+  partN = null;
+  selected = null;
+  load();
+}
+
+function open(id, batchId) {
+  machineId = id;
+  localStorage.setItem('machine', id);
+  selected = null;
+  viewedId = batchId === machine().currentId ? null : batchId;
   partN = null;
   view = 'main';
+  load();
+}
+
+function show(page) {
+  view = view === page ? 'main' : page;
   load();
 }
 
@@ -267,24 +364,15 @@ try {
 }
 new ResizeObserver(() => app && app.license.valid && view === 'main' && renderChart(buildSeries(records()))).observe($('chart'));
 
-$('btn-list').addEventListener('click', () => {
-  if (!has('history')) {
-    alert('История партий доступна в тарифе Профи.');
-    return;
-  }
-  view = view === 'list' ? 'main' : 'list';
-  load();
-});
-$('btn-current').addEventListener('click', () => open(app.currentId));
+$('btn-list').addEventListener('click', () => show('list'));
+$('btn-settings').addEventListener('click', () => show('settings'));
+$('btn-current').addEventListener('click', () => open(machine().id, machine().currentId));
+$('list-sort').addEventListener('change', () => renderList());
 $('nav-prev').addEventListener('click', () => pick(records()[currentPart().at - 1].n));
 $('nav-next').addEventListener('click', () => pick(records()[currentPart().at + 1].n));
 $('nav-last').addEventListener('click', () => pick(records()[records().length - 1].n));
 
 $('btn-report').addEventListener('click', async () => {
-  if (!has('report')) {
-    alert('Отчет доступен в тарифах Стандарт и Профи.');
-    return;
-  }
   if (!records().length) {
     alert('В партии нет измерений, отчет пустой.');
     return;
@@ -296,34 +384,24 @@ $('btn-report').addEventListener('click', async () => {
   }
 });
 $('btn-batch').addEventListener('click', () => {
-  if (confirm('Начать новую партию? Карта и сравнение начнутся с нуля.')) {
+  if (confirm(`Начать новую партию на станке ${machine().name}? Карта и сравнение начнутся с нуля.`)) {
     viewedId = null;
     partN = null;
-    api.newBatch();
+    api.newBatch(machine().id);
   }
 });
-$('btn-prog').addEventListener('click', () => api.pickFolder('prog'));
-$('btn-result').addEventListener('click', () => api.pickFolder('result'));
 $('btn-section').addEventListener('click', (e) => {
   const on = e.target.classList.toggle('on');
   if (model) model.setSection(on);
 });
 $('btn-view').addEventListener('click', () => model && model.resetView());
 
-$('btn-license').addEventListener('click', () => {
-  licenseOpen = true;
-  render();
+$('btn-add').addEventListener('click', async () => {
+  if (!(await api.addMachine())) alert('Достигнут предел станков по тарифу. Нужен тариф выше.');
 });
-$('lic-close').addEventListener('click', () => {
-  licenseOpen = false;
-  render();
-});
-$('lic-copy').addEventListener('click', () => api.copyCode());
-$('lic-save').addEventListener('click', () => api.saveCode());
-$('lic-load').addEventListener('click', async () => {
-  await api.installLicense();
-  licenseOpen = false;
-});
+for (const id of ['lic-copy', 'set-copy']) $(id).addEventListener('click', () => api.copyCode());
+for (const id of ['lic-save', 'set-save']) $(id).addEventListener('click', () => api.saveCode());
+for (const id of ['lic-load', 'set-load']) $(id).addEventListener('click', () => api.installLicense());
 
 api.onState(update);
 api.getState().then(update);

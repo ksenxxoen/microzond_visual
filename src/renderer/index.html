@@ -17,14 +17,14 @@
       <span id="archive" class="tag" hidden>Архив</span>
     </div>
     <div class="head-actions">
+      <span id="notice" class="tag" hidden></span>
       <span id="lic-info" class="label"></span>
+      <div id="machines"></div>
       <button id="btn-current" class="on" hidden>К текущей партии</button>
       <button id="btn-list">Партии</button>
       <button id="btn-report">Отчет</button>
       <button id="btn-batch">Новая партия</button>
-      <button id="btn-prog">Папка программ</button>
-      <button id="btn-result">Папка результатов</button>
-      <button id="btn-license">Лицензия</button>
+      <button id="btn-settings">Настройки</button>
     </div>
   </header>
 
@@ -63,9 +63,36 @@
     </section>
   </main>
 
-  <section id="page-list" hidden>
-    <h1>Список партий</h1>
+  <section id="page-list" class="page" hidden>
+    <div class="list-head">
+      <h1>Список партий</h1>
+      <label class="label">Сортировка
+        <select id="list-sort">
+          <option value="date">по дате</option>
+          <option value="machine">по станку</option>
+          <option value="part">по названию детали</option>
+        </select>
+      </label>
+    </div>
     <div id="cards"></div>
+  </section>
+
+  <section id="page-settings" class="page" hidden>
+    <h1>Настройки</h1>
+    <h2>Станки</h2>
+    <div id="machine-rows"></div>
+    <div class="head-actions">
+      <button id="btn-add">Добавить станок</button>
+      <span id="machine-limit" class="label"></span>
+    </div>
+    <h2>Лицензия</h2>
+    <div id="set-license" class="label"></div>
+    <div id="set-code" class="code"></div>
+    <div class="head-actions">
+      <button id="set-copy">Скопировать код</button>
+      <button id="set-save">Сохранить код в файл</button>
+      <button id="set-load">Заменить лицензию</button>
+    </div>
   </section>
 
   <div id="license" hidden>
@@ -73,12 +100,11 @@
       <h1 id="lic-title">Требуется лицензия</h1>
       <p id="lic-reason"></p>
       <p class="label">Отправьте код компьютера поставщику программы. В ответ придет файл лицензии, загрузите его кнопкой ниже.</p>
-      <div id="lic-code"></div>
+      <div id="lic-code" class="code"></div>
       <div class="head-actions">
         <button id="lic-copy">Скопировать код</button>
         <button id="lic-save">Сохранить код в файл</button>
         <button id="lic-load" class="on">Загрузить лицензию</button>
-        <button id="lic-close" hidden>Закрыть</button>
       </div>
     </div>
   </div>

@@ -20,7 +20,9 @@ test('десять деталей по очереди попадают в одн
   fs.mkdirSync(path.join(base, 'Prog'));
   fs.mkdirSync(path.join(base, 'result'));
   const store = new Store(base);
-  const watcher = new Watcher(store, () => {});
+  const dirs = { progDir: () => path.join(base, 'Prog'), resultDir: () => path.join(base, 'result') };
+  let maxParts = 0;
+  const watcher = new Watcher(store, { ...dirs, maxParts: () => maxParts });
 
   for (let i = 1; i <= 10; i++) {
     const dir = path.join(parts, `detal_${String(i).padStart(2, '0')}`);
@@ -41,4 +43,15 @@ test('десять деталей по очереди попадают в одн
   watcher.tick();
   assert.equal(store.history.batches.length, 2);
   assert.equal(store.batch.records.length, 0);
+
+  // Предел деталей в партии: лишнее измерение не записывается
+  maxParts = 1;
+  const result = path.join(base, 'result', 'MCR_PRNT.txt');
+  for (const v of ['1.1', '1.2', '1.3']) {
+    fs.writeFileSync(result, `560= ${v}\n`);
+    watcher.tick();
+    watcher.tick();
+  }
+  assert.equal(store.batch.records.length, 1);
+  assert.match(watcher.notice, /Предел тарифа/);
 });
