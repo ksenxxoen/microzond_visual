@@ -3,10 +3,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { Store } from '../src/main/store.js';
 import { Watcher } from '../src/main/watcher.js';
 
-const parts = new URL('../test_parts/', import.meta.url).pathname;
+const parts = fileURLToPath(new URL('../test_parts/', import.meta.url));
 
 // Копирование как в проводнике: время файла сохраняется
 function drop(from, to) {
